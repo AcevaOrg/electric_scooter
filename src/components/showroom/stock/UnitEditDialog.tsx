@@ -59,7 +59,7 @@ export function UnitEditDialog({ unit, onOpenChange }: { unit: ScooterUnit | nul
         <DialogHeader>
           <DialogTitle>Edit scooter</DialogTitle>
           <DialogDescription>
-            {model ? `${model.brand} ${model.name}` : 'Scooter'} · changes are saved in the activity log.
+            {model ? `${model.brand} ${model.name}` : 'Scooter'}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">

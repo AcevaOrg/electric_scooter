@@ -5,6 +5,20 @@ import { createClient, type User as SupabaseAuthUser } from '@supabase/supabase-
 import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
 import { AuthContext } from './AuthContextValue';
+import {
+  findAccount,
+  makeRecoveryKey,
+  needsRehash,
+  normalizeRole,
+  passwordMatches,
+  readLocalAccounts,
+  recoveryKeyMatches,
+  sameEmail,
+  saveLocalAccounts,
+  saveRecoveryKey,
+  withPassword,
+  type LocalAccount,
+} from './localAccounts';
 
 type User = StaffUser;
 type UserRole = Role;
@@ -40,6 +54,16 @@ export interface AuthContextType {
   /** Email addresses can only be changed in local mode (in Supabase a change needs email confirmation). */
   canChangeEmail: boolean;
   resetPassword: (email: string) => Promise<boolean>;
+  /** The app runs on this computer only (no cloud): sign-ins are kept here. */
+  localMode: boolean;
+  /** Local mode on a computer with no account yet: the owner's account has to be made first. */
+  needsSetup: boolean;
+  /** First start on this computer: makes the owner's (Admin) account. Returns the recovery key to write down. */
+  setupOwner: (input: { fullName: string; email: string; password: string }) => Promise<string | null>;
+  /** Local mode: sets a forgotten password with the recovery key made when the computer was set up. */
+  recoverPassword: (email: string, recoveryKey: string, newPassword: string) => Promise<boolean>;
+  /** Local mode, Admin only: replaces the recovery key (the old one stops working). */
+  newRecoveryKey: () => Promise<string | null>;
 }
 
 export interface ManagedUser extends UserCredentials {
@@ -72,33 +96,24 @@ async function callManageUsers(body: Record<string, unknown>): Promise<{ ok: boo
 }
 
 // ============================================================
-// Local / Demo Mode
-// Activated automatically when VITE_SUPABASE_URL is not set.
+// Local mode: the app runs on this computer only.
+// On whenever VITE_SUPABASE_URL is not set; the Windows desktop build (vite --mode desktop) always
+// is. The first start asks for the owner's account; accounts live in localAccounts.ts.
 // ============================================================
 const IS_LOCAL_MODE = !import.meta.env.VITE_SUPABASE_URL;
 const LOCAL_SESSION_KEY = 'showroom_local_session';
 
-const DEFAULT_LOCAL_USERS: UserCredentials[] = [
-  { email: 'admin@pos.com', password: 'password', fullName: 'Owner (Admin)', role: 'admin' },
-  { email: 'manager@pos.com', password: 'password', fullName: 'Showroom Manager', role: 'manager' },
-  { email: 'sales@pos.com', password: 'password', fullName: 'Salesperson', role: 'salesperson' },
-];
-
-const LOCAL_USERS_KEY = 'showroom_local_users';
-
-function getLocalUsers(): UserCredentials[] {
-  try {
-    const stored = localStorage.getItem(LOCAL_USERS_KEY);
-    if (stored) {
-      const users = JSON.parse(stored) as UserCredentials[];
-      return users.map((u) => ({ ...u, role: normalizeUserRole(u.role) }));
-    }
-  } catch { /* ignore */ }
-  return DEFAULT_LOCAL_USERS;
+/** What screens see of a local account (never its password hash). */
+function toManagedUser(account: LocalAccount): ManagedUser {
+  return { email: account.email, password: '', fullName: account.fullName, role: account.role, branchId: account.branchId };
 }
 
-function saveLocalUsers(users: UserCredentials[]) {
-  localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(users));
+function localUserFrom(account: LocalAccount): User {
+  return { id: `local-${account.email}`, email: account.email, fullName: account.fullName, role: account.role, branchId: account.branchId };
+}
+
+function localAccountsAsUsers(): ManagedUser[] {
+  return readLocalAccounts().map(toManagedUser);
 }
 
 // ============================================================
@@ -189,12 +204,7 @@ type UserRoleRow = {
   userId?: string | null;
 };
 
-function normalizeUserRole(role: string | null | undefined): UserRole {
-  const normalized = (role || '').trim().toLowerCase();
-  if (normalized === 'admin') return 'admin';
-  if (normalized === 'manager') return 'manager';
-  return 'salesperson';
-}
+const normalizeUserRole = normalizeRole;
 
 function resolveDisplayName(row: UserRoleRow | null, fallbackEmail: string): string {
   return row?.full_name || row?.fullName || row?.name || fallbackEmail.split('@')[0];
@@ -388,20 +398,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (IS_LOCAL_MODE) {
-      console.info(
-        '%c[LOCAL MODE] Supabase is not configured. Using demo accounts.\n' +
-        'Login with: admin@pos.com / password  (or manager@pos.com / sales@pos.com)',
-        'color: #f59e0b; font-weight: bold;'
-      );
+      const accounts = readLocalAccounts();
+      setDbUsers(accounts.map(toManagedUser));
 
+      // Reopen as the person who was signed in, as long as their account still exists
+      // (and with its current name, role and branch).
       const savedSession = localStorage.getItem(LOCAL_SESSION_KEY);
       if (savedSession) {
         try {
           const saved = JSON.parse(savedSession) as User;
-          setUser({ ...saved, role: normalizeUserRole(saved.role) });
-        } catch { /* ignore bad data */ }
+          const account = findAccount(accounts, saved.email || '');
+          if (account) setUser(localUserFrom(account));
+          else localStorage.removeItem(LOCAL_SESSION_KEY);
+        } catch {
+          localStorage.removeItem(LOCAL_SESSION_KEY);
+        }
       }
-      setDbUsers(getLocalUsers());
 
       setIsLoading(false);
       return;
@@ -490,35 +502,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Login
   // ----------------------------------------------------------
   const login = async (email: string, password: string): Promise<boolean> => {
-    setIsLoading(true);
-
-    // LOCAL MODE
+    // LOCAL MODE: checked on this computer in a moment, so the screen is not switched to "loading".
+    // (The sign-in screen shows the "not correct" message itself.)
     if (IS_LOCAL_MODE) {
-      const users = getLocalUsers();
-      const match = users.find(
-        u => u.email.toLowerCase() === email.toLowerCase() && u.password === password
-      );
-
-      if (match) {
-        const localUser: User = {
-          id: `local-${match.email}`,
-          email: match.email,
-          fullName: match.fullName,
-          role: match.role,
-          branchId: match.branchId,
-        };
-        setUser(localUser);
-        localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(localUser));
-        setIsLoading(false);
-        return true;
-      } else {
-        toast.error('Invalid email or password');
-        setIsLoading(false);
-        return false;
+      const accounts = readLocalAccounts();
+      const account = findAccount(accounts, email);
+      if (!account || !(await passwordMatches(account, password))) return false;
+      if (needsRehash(account)) {
+        // Saved by an older build with the password as text: keep only a hash from now on.
+        const upgraded = await withPassword(account, password);
+        saveLocalAccounts(accounts.map((a) => (a === account ? upgraded : a)));
       }
+      const localUser = localUserFrom(account);
+      setUser(localUser);
+      localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(localUser));
+      return true;
     }
 
     // SUPABASE MODE
+    setIsLoading(true);
     try {
       // Sign-in is the one step that needs internet. (Auto refresh is stopped after an offline sign-out.)
       void supabase.auth.startAutoRefresh();
@@ -602,18 +604,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsLoading(true);
 
     if (IS_LOCAL_MODE) {
-      const users = getLocalUsers();
-      const userExists = users.find(u => u.email.toLowerCase() === email.toLowerCase());
-      
-      if (userExists) {
-        toast.info(`Local Mode: Password for ${email} is "${userExists.password}"`);
-        setIsLoading(false);
-        return true;
-      } else {
-        toast.error('Email not found in system.');
-        setIsLoading(false);
-        return false;
-      }
+      // Passwords are never shown. Staff ask the Admin; the Admin uses the recovery key (recoverPassword).
+      toast.info('Ask the Admin to set a new password in Settings > Users.');
+      setIsLoading(false);
+      return false;
     }
 
     try {
@@ -645,26 +639,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     currentPassword?: string
   ): Promise<boolean> => {
     if (IS_LOCAL_MODE) {
-      const users = getLocalUsers();
-      const idx = users.findIndex(u => u.email.toLowerCase() === oldEmail.toLowerCase());
+      const accounts = readLocalAccounts();
+      const idx = accounts.findIndex((a) => sameEmail(a.email, oldEmail));
       if (idx === -1) { toast.error('User not found'); return false; }
-      if (newCredentials.password && users[idx].password !== currentPassword) {
-        toast.error('Current password is incorrect');
+      const newEmail = newCredentials.email?.trim().toLowerCase();
+      if (newEmail && !sameEmail(newEmail, oldEmail) && findAccount(accounts, newEmail)) {
+        toast.error('A user with this email already exists');
         return false;
       }
-      users[idx] = { ...users[idx], ...newCredentials };
-      saveLocalUsers(users);
-      setDbUsers([...users]);
+      let next: LocalAccount = { ...accounts[idx] };
+      if (newCredentials.password) {
+        if (!(await passwordMatches(next, currentPassword || ''))) {
+          toast.error('Current password is incorrect');
+          return false;
+        }
+        next = await withPassword(next, newCredentials.password);
+      }
+      if (newCredentials.fullName !== undefined) next.fullName = newCredentials.fullName;
+      if (newEmail) next.email = newEmail;
+      accounts[idx] = next;
+      saveLocalAccounts(accounts);
+      setDbUsers(accounts.map(toManagedUser));
       // Changing your own name (or email) shows straight away, without signing in again.
-      if (user && user.email.toLowerCase() === oldEmail.toLowerCase()) {
-        const next: User = {
-          ...user,
-          fullName: users[idx].fullName,
-          email: users[idx].email,
-          id: `local-${users[idx].email}`,
-        };
-        setUser(next);
-        localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(next));
+      if (user && sameEmail(user.email, oldEmail)) {
+        const signedIn = localUserFrom(next);
+        setUser(signedIn);
+        localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(signedIn));
       }
       return true;
     }
@@ -705,27 +705,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const getUsers = (): ManagedUser[] => {
-    if (IS_LOCAL_MODE) return getLocalUsers();
+    if (IS_LOCAL_MODE) return localAccountsAsUsers();
     return dbUsers;
+  };
+
+  /** Local mode: saves the accounts and refreshes the lists on screen. */
+  const storeLocalAccounts = (accounts: LocalAccount[]) => {
+    saveLocalAccounts(accounts);
+    setDbUsers(accounts.map(toManagedUser));
   };
 
   const createUser = async (credentials: Omit<UserCredentials, 'role'> & { role?: UserRole }): Promise<boolean> => {
     if (IS_LOCAL_MODE) {
-      const users = getLocalUsers();
-      if (users.find(u => u.email.toLowerCase() === credentials.email.toLowerCase())) {
+      const accounts = readLocalAccounts();
+      if (findAccount(accounts, credentials.email)) {
         toast.error('A user with this email already exists');
         return false;
       }
-      const newUser: UserCredentials = {
-        email: credentials.email,
-        password: credentials.password,
-        fullName: credentials.fullName,
-        role: credentials.role || 'salesperson',
-        branchId: credentials.branchId,
-      };
-      users.push(newUser);
-      saveLocalUsers(users);
-      setDbUsers([...users]);
+      const account = await withPassword(
+        {
+          email: credentials.email.trim().toLowerCase(),
+          fullName: credentials.fullName,
+          role: credentials.role || 'salesperson',
+          branchId: credentials.branchId,
+        },
+        credentials.password
+      );
+      storeLocalAccounts([...accounts, account]);
       return true;
     }
     const result = await callManageUsers({
@@ -746,10 +752,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const deleteUser = async (email: string): Promise<boolean> => {
     if (IS_LOCAL_MODE) {
-      let users = getLocalUsers();
-      users = users.filter(u => u.email.toLowerCase() !== email.toLowerCase());
-      saveLocalUsers(users);
-      setDbUsers([...users]);
+      const accounts = readLocalAccounts();
+      const remaining = accounts.filter((a) => !sameEmail(a.email, email));
+      if (!remaining.some((a) => a.role === 'admin')) {
+        toast.error('Keep at least one Admin.');
+        return false;
+      }
+      storeLocalAccounts(remaining);
       return true;
     }
     const target = findDbUser(email);
@@ -768,9 +777,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const setUserRole = async (email: string, role: UserRole): Promise<boolean> => {
     if (IS_LOCAL_MODE) {
-      const users = getLocalUsers().map(u => (u.email.toLowerCase() === email.toLowerCase() ? { ...u, role } : u));
-      saveLocalUsers(users);
-      setDbUsers([...users]);
+      const accounts = readLocalAccounts().map((a) => (sameEmail(a.email, email) ? { ...a, role } : a));
+      if (!accounts.some((a) => a.role === 'admin')) {
+        toast.error('Keep at least one Admin.');
+        return false;
+      }
+      storeLocalAccounts(accounts);
       return true;
     }
     const target = findDbUser(email);
@@ -789,9 +801,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const setUserPassword = async (email: string, password: string): Promise<boolean> => {
     if (IS_LOCAL_MODE) {
-      const users = getLocalUsers().map(u => (u.email.toLowerCase() === email.toLowerCase() ? { ...u, password } : u));
-      saveLocalUsers(users);
-      setDbUsers([...users]);
+      const accounts = readLocalAccounts();
+      const account = findAccount(accounts, email);
+      if (!account) {
+        toast.error('User not found');
+        return false;
+      }
+      const updated = await withPassword(account, password);
+      storeLocalAccounts(accounts.map((a) => (a === account ? updated : a)));
       return true;
     }
     const target = findDbUser(email);
@@ -809,10 +826,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const setUserBranch = async (email: string, branchId: string): Promise<boolean> => {
     if (IS_LOCAL_MODE) {
-      const users = getLocalUsers().map(u => (u.email.toLowerCase() === email.toLowerCase() ? { ...u, branchId } : u));
-      saveLocalUsers(users);
-      setDbUsers([...users]);
-      if (user && user.email.toLowerCase() === email.toLowerCase()) {
+      storeLocalAccounts(readLocalAccounts().map((a) => (sameEmail(a.email, email) ? { ...a, branchId } : a)));
+      if (user && sameEmail(user.email, email)) {
         const next = { ...user, branchId };
         setUser(next);
         localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(next));
@@ -834,9 +849,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return true;
   };
 
+  // ----------------------------------------------------------
+  // Local mode: first start, forgotten passwords
+  // ----------------------------------------------------------
+  const setupOwner = async (input: { fullName: string; email: string; password: string }): Promise<string | null> => {
+    if (!IS_LOCAL_MODE) return null;
+    if (readLocalAccounts().length > 0) {
+      toast.error('This computer is already set up. Sign in instead.');
+      setDbUsers(localAccountsAsUsers());
+      return null;
+    }
+    const owner = await withPassword(
+      { email: input.email.trim().toLowerCase(), fullName: input.fullName.trim(), role: 'admin' },
+      input.password
+    );
+    const recoveryKey = makeRecoveryKey();
+    await saveRecoveryKey(recoveryKey);
+    // Saved last: until the account exists the setup screen stays, so a half-done setup can be repeated.
+    storeLocalAccounts([owner]);
+    return recoveryKey;
+  };
+
+  const recoverPassword = async (email: string, recoveryKey: string, newPassword: string): Promise<boolean> => {
+    if (!IS_LOCAL_MODE) return false;
+    if (!(await recoveryKeyMatches(recoveryKey))) {
+      toast.error('This recovery key is not correct.');
+      return false;
+    }
+    const accounts = readLocalAccounts();
+    const account = findAccount(accounts, email);
+    if (!account) {
+      toast.error('No user with this email on this computer.');
+      return false;
+    }
+    const updated = await withPassword(account, newPassword);
+    storeLocalAccounts(accounts.map((a) => (a === account ? updated : a)));
+    return true;
+  };
+
+  const newRecoveryKey = async (): Promise<string | null> => {
+    if (!IS_LOCAL_MODE || user?.role !== 'admin') return null;
+    const key = makeRecoveryKey();
+    await saveRecoveryKey(key);
+    return key;
+  };
+
   // The functions above are re-made on every render; readers get stable wrappers that call the
   // latest ones, so the context value only changes when the user, loading state or staff list does.
-  const fns = { login, logout, updateCredentials, getUsers, createUser, deleteUser, setUserRole, setUserPassword, setUserBranch, resetPassword };
+  const fns = {
+    login,
+    logout,
+    updateCredentials,
+    getUsers,
+    createUser,
+    deleteUser,
+    setUserRole,
+    setUserPassword,
+    setUserBranch,
+    resetPassword,
+    setupOwner,
+    recoverPassword,
+    newRecoveryKey,
+  };
   const fnsRef = useRef(fns);
   fnsRef.current = fns;
   const role = user?.role;
@@ -847,6 +921,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAdmin: role === 'admin',
       can: permissionsFor(role),
       canChangeEmail: IS_LOCAL_MODE,
+      localMode: IS_LOCAL_MODE,
+      needsSetup: IS_LOCAL_MODE && !isLoading && dbUsers.length === 0,
+      setupOwner: (...a) => fnsRef.current.setupOwner(...a),
+      recoverPassword: (...a) => fnsRef.current.recoverPassword(...a),
+      newRecoveryKey: () => fnsRef.current.newRecoveryKey(),
       login: (...a) => fnsRef.current.login(...a),
       logout: () => fnsRef.current.logout(),
       updateCredentials: (...a) => fnsRef.current.updateCredentials(...a),
@@ -858,8 +937,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUserBranch: (...a) => fnsRef.current.setUserBranch(...a),
       resetPassword: (...a) => fnsRef.current.resetPassword(...a),
     }),
-    // dbUsers: screens that list staff (getUsers) re-draw when the list changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // dbUsers: screens that list staff (getUsers) re-draw when the list changes; it also decides needsSetup.
     [user, isLoading, role, dbUsers]
   );
 

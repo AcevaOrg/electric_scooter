@@ -102,7 +102,6 @@ export default function Registrations() {
         <EmptyState
           icon={<FileText className="h-8 w-8" />}
           title={view === 'pending' ? 'No pending registrations' : 'No registrations yet'}
-          text="Add registration and number plate charges on the sale screen; they are tracked here."
         />
       ) : (
         <div className="overflow-x-auto rounded-lg border bg-card">
@@ -239,7 +238,7 @@ function RegistrationDialog({ registration, onOpenChange }: { registration: Regi
         <DialogHeader>
           <DialogTitle>Registration {sale ? `· ${sale.number}` : ''}</DialogTitle>
           <DialogDescription>
-            Fee {rs(registration?.registrationFee || 0)} · plate {rs(registration?.plateCharge || 0)}. Dates fill in automatically when the status moves on.
+            Fee {rs(registration?.registrationFee || 0)} · plate {rs(registration?.plateCharge || 0)}.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">

@@ -1,11 +1,14 @@
 const { app, BrowserWindow, shell, Menu, ipcMain } = require('electron');
 const path = require('path');
-const { printRaw } = require('./printer.cjs');
+const backup = require('./backup.cjs');
 
 // Only one copy of the POS may run at a time (two copies would fight over the local database).
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
+
+// Windows groups the taskbar button and shortcuts of the installed app under this id.
+app.setAppUserModelId('com.escooter.showroompos');
 
 let mainWindow = null;
 
@@ -75,24 +78,30 @@ app.on('second-instance', () => {
   }
 });
 
-// Direct receipt printing: only the main POS window may call these.
+// Only the main POS window may ask the desktop side for anything.
 function isFromMainWindow(event) {
   return !!mainWindow && event.sender === mainWindow.webContents;
 }
 
-ipcMain.handle('printer:list', async (event) => {
+// Backups of the data on this computer (see backup.cjs): only the main POS window may ask.
+ipcMain.handle('backup:status', async (event) => {
   if (!isFromMainWindow(event)) throw new Error('Not allowed');
-  const printers = await mainWindow.webContents.getPrintersAsync();
-  return printers.map((p) => ({ name: p.name, isDefault: !!p.isDefault }));
+  return backup.status();
 });
 
-ipcMain.handle('printer:print', async (event, printerName, bytes) => {
+ipcMain.handle('backup:save', async (event, day, text) => {
   if (!isFromMainWindow(event)) throw new Error('Not allowed');
-  const printers = await mainWindow.webContents.getPrintersAsync();
-  if (!printers.some((p) => p.name === printerName)) {
-    throw new Error(`Printer "${printerName}" is not installed`);
-  }
-  await printRaw(printerName, bytes);
+  return backup.save(day, text);
+});
+
+ipcMain.handle('backup:open', async (event) => {
+  if (!isFromMainWindow(event)) throw new Error('Not allowed');
+  await backup.openFolder();
+});
+
+ipcMain.handle('backup:choose', async (event) => {
+  if (!isFromMainWindow(event)) throw new Error('Not allowed');
+  return backup.chooseFolder(mainWindow);
 });
 
 app.whenReady().then(createWindow);

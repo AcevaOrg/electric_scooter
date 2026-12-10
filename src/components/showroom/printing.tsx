@@ -14,14 +14,15 @@ import {
 import { useShowroom } from '@/contexts/useShowroom';
 import { isDelivered } from '@/lib/showroom/derive';
 import { printPurchaseInvoice, printReceipt, printSaleDoc, type PrintCtx, type SaleDoc } from '@/lib/showroom/print';
-import type { Payment, PrintLanguage, PrintPaper, PurchaseInvoice, Sale } from '@/types/showroom';
+import type { Payment, PrintLanguage, PurchaseInvoice, Sale } from '@/types/showroom';
 
 const PREFS_KEY = 'showroom.printPrefs';
 
-/** Paper and language chosen on this device (defaults come from Settings). */
-function loadPrefs(): { paper?: PrintPaper; lang?: PrintLanguage } {
+/** Label language chosen on this device (the default comes from Settings). Paper is always A4. */
+function loadPrefs(): { lang?: PrintLanguage } {
   try {
-    return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    return saved?.lang === 'en' || saved?.lang === 'ur' ? { lang: saved.lang } : {};
   } catch {
     return {};
   }
@@ -30,8 +31,8 @@ function loadPrefs(): { paper?: PrintPaper; lang?: PrintLanguage } {
 export function usePrintCtx() {
   const { data, derived, settings } = useShowroom();
   const [prefs, setPrefs] = useState(loadPrefs);
-  const ctx: PrintCtx = { data, derived, settings, paper: prefs.paper || settings.printPaper, lang: prefs.lang || settings.printLanguage };
-  const update = (p: { paper?: PrintPaper; lang?: PrintLanguage }) => {
+  const ctx: PrintCtx = { data, derived, settings, lang: prefs.lang || settings.printLanguage };
+  const update = (p: { lang?: PrintLanguage }) => {
     const next = { ...prefs, ...p };
     setPrefs(next);
     localStorage.setItem(PREFS_KEY, JSON.stringify(next));
@@ -43,12 +44,6 @@ function PrefsItems({ ctx, update }: ReturnType<typeof usePrintCtx>) {
   return (
     <>
       <DropdownMenuSeparator />
-      <DropdownMenuLabel className="text-xs text-muted-foreground">Paper</DropdownMenuLabel>
-      <DropdownMenuRadioGroup value={ctx.paper} onValueChange={(v) => update({ paper: v as PrintPaper })}>
-        <DropdownMenuRadioItem value="a4" onSelect={(e) => e.preventDefault()}>A4</DropdownMenuRadioItem>
-        <DropdownMenuRadioItem value="a5" onSelect={(e) => e.preventDefault()}>A5</DropdownMenuRadioItem>
-        <DropdownMenuRadioItem value="thermal80" onSelect={(e) => e.preventDefault()}>80 mm thermal</DropdownMenuRadioItem>
-      </DropdownMenuRadioGroup>
       <DropdownMenuLabel className="text-xs text-muted-foreground">Labels</DropdownMenuLabel>
       <DropdownMenuRadioGroup value={ctx.lang} onValueChange={(v) => update({ lang: v as PrintLanguage })}>
         <DropdownMenuRadioItem value="en" onSelect={(e) => e.preventDefault()}>English</DropdownMenuRadioItem>

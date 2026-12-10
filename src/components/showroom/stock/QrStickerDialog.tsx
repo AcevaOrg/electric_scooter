@@ -36,7 +36,7 @@ export function QrStickerDialog({ units, open, onOpenChange }: { units: ScooterU
         <DialogHeader>
           <DialogTitle>Print QR stickers</DialogTitle>
           <DialogDescription>
-            {units.length} sticker{units.length === 1 ? '' : 's'}. Each QR holds the chassis number: scan it on the sale screen to pick the scooter.
+            {units.length} sticker{units.length === 1 ? '' : 's'}.
           </DialogDescription>
         </DialogHeader>
         <RadioGroup value={layout} onValueChange={(v) => setLayout(v as StickerLayout)} className="space-y-2">

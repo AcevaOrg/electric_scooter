@@ -6,6 +6,15 @@ import path from "path";
 export default defineConfig(({ mode }) => ({
   // Relative asset paths so the built app also loads from file:// inside Electron.
   base: "./",
+  // `--mode desktop` (npm run dist) is the Windows app that runs on one computer: no cloud address
+  // or key goes into it, whatever the .env file says, so it always starts in local mode.
+  define:
+    mode === "desktop"
+      ? {
+          "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(""),
+          "import.meta.env.VITE_SUPABASE_ANON_KEY": JSON.stringify(""),
+        }
+      : undefined,
   server: {
     host: "::",
     port: 8080,

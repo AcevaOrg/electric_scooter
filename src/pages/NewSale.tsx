@@ -1,15 +1,38 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRightLeft, Bike, FileText, Gift, Loader2, MessageCircle, Plus, Printer, ReceiptText, RotateCcw, Save, ShoppingCart, Trash2, X } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Banknote,
+  Bike,
+  CalendarClock,
+  CalendarDays,
+  Check,
+  FileText,
+  Gift,
+  HandCoins,
+  Loader2,
+  MessageCircle,
+  Plus,
+  Printer,
+  Receipt,
+  RotateCcw,
+  Save,
+  ShoppingCart,
+  StickyNote,
+  Trash2,
+  UserRound,
+  Wrench,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Field, NumberInput, Page, PageHeader } from '@/components/showroom/common';
@@ -28,8 +51,8 @@ import { useShowroom } from '@/contexts/useShowroom';
 import { useAuth } from '@/contexts/useAuth';
 import { WALK_IN_CUSTOMER_ID } from '@/data/defaults';
 import type { NewSaleInput, SaleResult } from '@/data/actions';
-import { PAYMENT_MODE_LABEL, customerCredit } from '@/lib/showroom/derive';
-import { newId, round2, rs, todayStr } from '@/lib/showroom/format';
+import { customerCredit } from '@/lib/showroom/derive';
+import { fmtDate, newId, round2, rs, todayStr } from '@/lib/showroom/format';
 import { printReceipt, printSaleDoc, type SaleDoc } from '@/lib/showroom/print';
 import { cn } from '@/lib/utils';
 import type { PaymentMode, PaymentSplit } from '@/types/showroom';
@@ -75,6 +98,17 @@ const emptyTradeIn = (): TradeInState => ({
 
 const MODES: PaymentMode[] = ['full', 'partial', 'installment', 'booking'];
 
+/** The four ways a customer can pay, in plain words. */
+const MODE_INFO: Record<PaymentMode, { title: string; text: string; icon: LucideIcon }> = {
+  full: { title: 'Full payment', text: 'Pays the whole price now', icon: Banknote },
+  partial: { title: 'Part payment', text: 'Some now, the rest later', icon: HandCoins },
+  installment: { title: 'Installments', text: 'Down payment + monthly', icon: CalendarClock },
+  booking: { title: 'Booking', text: 'Advance to reserve', icon: CalendarDays },
+};
+
+/** Optional parts of a sale, folded away until the user asks for them. */
+type ExtraKey = 'parts' | 'free' | 'charges' | 'notes';
+
 export default function NewSale() {
   const { data, derived, settings, accounts, buildSaleLines, saleTotals, createSale, fresh } = useShowroom();
   const { can } = useAuth();
@@ -110,6 +144,8 @@ export default function NewSale() {
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaleResult | null>(null);
+  const [opened, setOpened] = useState<Partial<Record<ExtraKey, boolean>>>({});
+  const [moreDetails, setMoreDetails] = useState(false);
 
   // ?unit=<id> from the stock page.
   useEffect(() => {
@@ -239,6 +275,8 @@ export default function NewSale() {
     setPaymentNote('');
     setNotes('');
     setResult(null);
+    setOpened({});
+    setMoreDetails(false);
   };
 
   const submit = async () => {
@@ -309,12 +347,23 @@ export default function NewSale() {
     printSaleDoc({ ...ctx, ...f }, sale, doc);
   };
 
-  const modeHint: Record<PaymentMode, string> = {
-    full: 'Customer pays the whole price now.',
-    partial: 'Customer pays part now and the rest later. The scooter can leave before full payment.',
-    installment: 'Down payment now, then fixed weekly or monthly installments.',
-    booking: 'Advance (token) to reserve a scooter or a model not in stock. Becomes a sale on delivery.',
+  // Which optional sections are on screen: opened by the user, or holding something.
+  const show = {
+    parts: !!opened.parts || parts.length > 0,
+    free: !!opened.free || freeItems.length > 0,
+    charges: !!opened.charges || charges.length > 0,
+    notes: !!opened.notes || !!notes,
+    registration: regOn && hasScooter,
+    tradeIn: tradeInOn,
   };
+  const open = (k: ExtraKey) => setOpened((o) => ({ ...o, [k]: true }));
+  const close = (k: ExtraKey) => setOpened((o) => ({ ...o, [k]: false }));
+
+  const receivedLabel =
+    mode === 'installment' ? 'Down payment received now' : mode === 'booking' ? 'Advance received now' : mode === 'partial' ? 'Money received now' : 'Money received';
+
+  // What is still missing, said in words next to the Save button.
+  const missing = !customerId ? 'Choose the customer (step 1).' : nothingToSell ? 'Choose a scooter (step 2) or add parts (step 3).' : '';
 
   return (
     <Page>
@@ -324,56 +373,44 @@ export default function NewSale() {
         actions={
           <>
             <Button variant="outline" onClick={reset}>
-              <RotateCcw className="mr-1.5 h-4 w-4" /> Clear
+              <RotateCcw className="h-4 w-4" /> Start again
             </Button>
-            <Button variant="outline" asChild>
-              <Link to="/sales">
-                <ReceiptText className="mr-1.5 h-4 w-4" /> All sales
-              </Link>
+            <Button variant="ghost" asChild>
+              <Link to="/sales">All sales</Link>
             </Button>
           </>
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
         {/* Left: who and what */}
-        <div className="space-y-4">
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">1. Customer</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              <CustomerPicker value={customerId} onChange={setCustomerId} allowWalkIn={!hasScooter && mode === 'full'} />
-              {customer && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  {customer.cnic && <span>CNIC {customer.cnic}</span>}
-                  {customer.address && <span className="truncate">{customer.address}</span>}
-                  {customerBalance > 0.5 && <span className="font-medium text-destructive">Already owes {rs(customerBalance)}</span>}
-                  {availableCredit > 0.5 && <span className="font-medium text-success">Has credit {rs(availableCredit)}</span>}
-                  {(derived.bookingAdvance.get(customer.id) || 0) > 0.5 && (
-                    <span className="font-medium text-warning">Booking advance {rs(derived.bookingAdvance.get(customer.id) || 0)} (held for the booking)</span>
-                  )}
-                  <Link to={`/customers/${customer.id}`} className="text-primary hover:underline">
-                    Profile
-                  </Link>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+        <div className="space-y-5">
+          <Step n={1} title="Customer" done={!!customer || customerId === WALK_IN_CUSTOMER_ID} icon={UserRound}>
+            <CustomerPicker value={customerId} onChange={setCustomerId} allowWalkIn={!hasScooter && mode === 'full'} addButton className="h-12 text-[15px]" />
+            {customer && (
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                {customer.cnic && <span>CNIC {customer.cnic}</span>}
+                {customer.address && <span className="truncate">{customer.address}</span>}
+                {customerBalance > 0.5 && <span className="font-medium text-destructive">Already owes {rs(customerBalance)}</span>}
+                {availableCredit > 0.5 && <span className="font-medium text-success">Has credit {rs(availableCredit)}</span>}
+                {(derived.bookingAdvance.get(customer.id) || 0) > 0.5 && (
+                  <span className="font-medium text-warning">Booking advance {rs(derived.bookingAdvance.get(customer.id) || 0)} (held for the booking)</span>
+                )}
+                <Link to={`/customers/${customer.id}`} className="font-medium text-primary hover:underline">
+                  Open profile
+                </Link>
+              </div>
+            )}
+          </Step>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Bike className="h-4 w-4" /> 2. Scooter
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
+          <Step n={2} title={mode === 'booking' ? 'Scooter to book' : 'Scooter'} done={hasScooter} icon={Bike}>
+            <div className="space-y-3">
               {mode === 'booking' && !unit && (
                 <ToggleGroup type="single" value={bookByModel ? 'model' : 'stock'} onValueChange={(v) => v && setBookByModel(v === 'model')} className="justify-start">
-                  <ToggleGroupItem value="stock" variant="outline" size="sm">
+                  <ToggleGroupItem value="stock" variant="outline">
                     Scooter in stock
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="model" variant="outline" size="sm">
+                  <ToggleGroupItem value="model" variant="outline">
                     Model not in stock yet
                   </ToggleGroupItem>
                 </ToggleGroup>
@@ -383,18 +420,18 @@ export default function NewSale() {
                 <div className="space-y-3">
                   <div className="relative">
                     <ScooterCard unit={unit} showCost={can.seeCost} />
-                    <Button variant="ghost" size="icon" className="absolute -right-2 -top-2 h-6 w-6 rounded-full border bg-card shadow-card hover:bg-destructive hover:text-destructive-foreground" onClick={() => setUnitId('')} title="Remove scooter">
-                      <X className="h-4 w-4" />
-                    </Button>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="Sale price" hint={unitPrice !== unit.salePrice ? `List price ${rs(unit.salePrice)}` : undefined}>
-                      <NumberInput value={unitPrice} onChange={setUnitPrice} min={0} />
+                    <Field label="Sale price (Rs)" hint={unitPrice !== unit.salePrice ? `List price ${rs(unit.salePrice)}` : undefined}>
+                      <NumberInput value={unitPrice} onChange={setUnitPrice} min={0} className="h-11 text-base font-semibold md:text-base" />
                     </Field>
-                    <Field label="Discount on scooter">
-                      <NumberInput value={unitDiscount || ''} onChange={setUnitDiscount} min={0} placeholder="0" />
+                    <Field label="Discount (Rs)">
+                      <NumberInput value={unitDiscount || ''} onChange={setUnitDiscount} min={0} placeholder="0" className="h-11 text-base md:text-base" />
                     </Field>
                   </div>
+                  <Button variant="outline" size="sm" onClick={() => setUnitId('')}>
+                    <X className="h-4 w-4" /> Choose another scooter
+                  </Button>
                 </div>
               ) : useModelBooking ? (
                 <div className="space-y-3">
@@ -435,275 +472,291 @@ export default function NewSale() {
                         </SelectContent>
                       </Select>
                     </Field>
-                    <Field label="Agreed price">
+                    <Field label="Agreed price (Rs)">
                       <NumberInput value={unitPrice} onChange={setUnitPrice} min={0} />
                     </Field>
-                    <Field label="Discount">
+                    <Field label="Discount (Rs)">
                       <NumberInput value={unitDiscount || ''} onChange={setUnitDiscount} min={0} placeholder="0" />
                     </Field>
                   </div>
-                  {bookingModel && <p className="text-xs text-muted-foreground">{modelSpecs(bookingModel)}</p>}
+                  {bookingModel && <p className="text-sm text-muted-foreground">{modelSpecs(bookingModel)}</p>}
                 </div>
               ) : (
-                <div className="space-y-1.5">
-                  <UnitScanInput onSelect={(u) => pickUnit(u.id, u.salePrice)} autoFocus />
+                <div className="space-y-2">
+                  <UnitScanInput
+                    onSelect={(u) => pickUnit(u.id, u.salePrice)}
+                    browse
+                    placeholder="Click here to choose a scooter, or scan its QR sticker"
+                    className="[&_input]:h-12 [&_input]:text-base"
+                  />
                 </div>
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </Step>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">3. Parts, free items and charges</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <div className="space-y-2">
-                <p className="text-sm font-medium">Parts & accessories sold</p>
-                <PartSearch onPick={(p) => addPart(p.id)} />
-                {parts.length > 0 && (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr className="text-left text-xs text-muted-foreground">
-                          <th className="py-1 font-medium">Item</th>
-                          <th className="w-20 py-1 font-medium">Qty</th>
-                          <th className="w-28 py-1 font-medium">Price</th>
-                          <th className="w-24 py-1 font-medium">Discount</th>
-                          <th className="w-28 py-1 text-right font-medium">Amount</th>
-                          <th className="w-8" />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {parts.map((l) => {
-                          const part = derived.partById.get(l.partId);
-                          const stock = derived.partQty.get(l.partId) || 0;
-                          const used = l.qty + freeItems.filter((f) => f.partId === l.partId).reduce((t, f) => t + f.qty, 0);
-                          return (
-                            <tr key={l.key} className="border-t">
-                              <td className="py-1.5 pr-2">
-                                <div className="font-medium">{part?.name}</div>
-                                <div className={cn('text-xs', used > stock && mode !== 'booking' ? 'text-destructive' : 'text-muted-foreground')}>{stock} in stock</div>
-                              </td>
-                              <td className="py-1.5 pr-2">
-                                <NumberInput value={l.qty} onChange={(n) => setParts((ps) => ps.map((p) => (p.key === l.key ? { ...p, qty: Math.max(1, Math.floor(n)) } : p)))} min={1} step={1} />
-                              </td>
-                              <td className="py-1.5 pr-2">
-                                <NumberInput value={l.price} onChange={(n) => setParts((ps) => ps.map((p) => (p.key === l.key ? { ...p, price: n } : p)))} min={0} />
-                              </td>
-                              <td className="py-1.5 pr-2">
-                                <NumberInput value={l.discount || ''} onChange={(n) => setParts((ps) => ps.map((p) => (p.key === l.key ? { ...p, discount: n } : p)))} min={0} placeholder="0" />
-                              </td>
-                              <td className="py-1.5 text-right tabular-nums">{rs(l.qty * l.price - (l.discount || 0))}</td>
-                              <td>
-                                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setParts((ps) => ps.filter((p) => p.key !== l.key))}>
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+          <Step n={3} title="Extras" subtitle="Only if needed" icon={Plus}>
+            {/* One button per optional thing; its form opens below when pressed. */}
+            <div className="flex flex-wrap gap-2">
+              {!show.parts && <ExtraButton icon={Wrench} label="Parts & accessories" onClick={() => open('parts')} />}
+              {!show.free && <ExtraButton icon={Gift} label="Free gift" onClick={() => open('free')} />}
+              {hasScooter && !show.registration && <ExtraButton icon={FileText} label="Registration & number plate" onClick={() => setRegOn(true)} />}
+              {!show.tradeIn && <ExtraButton icon={ArrowRightLeft} label="Old scooter in exchange" onClick={() => setTradeInOn(true)} />}
+              {!show.charges && <ExtraButton icon={Receipt} label="Other charge" onClick={() => open('charges')} />}
+              {!show.notes && <ExtraButton icon={StickyNote} label="Note" onClick={() => open('notes')} />}
+            </div>
 
-              <Separator />
-
-              <div className="space-y-2">
-                <p className="flex items-center gap-1.5 text-sm font-medium">
-                  <Gift className="h-4 w-4" /> Free items (helmet, extra charger...)
-                </p>
-                <PartSearch onPick={(p) => addFree(p.id)} placeholder="Add a free item: scan or search part" />
-                {freeItems.map((f) => {
-                  const part = derived.partById.get(f.partId);
-                  return (
-                    <div key={f.key} className="flex items-center gap-2 text-sm">
-                      <span className="flex-1 truncate">
-                        {part?.name} <span className="text-xs text-muted-foreground">({derived.partQty.get(f.partId) || 0} in stock)</span>
-                      </span>
-                      <NumberInput
-                        className="w-20"
-                        value={f.qty}
-                        onChange={(n) => setFreeItems((fs) => fs.map((x) => (x.key === f.key ? { ...x, qty: Math.max(1, Math.floor(n)) } : x)))}
-                        min={1}
-                        step={1}
-                      />
-                      <span className="w-14 text-right text-xs text-success">Free</span>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setFreeItems((fs) => fs.filter((x) => x.key !== f.key))}>
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+            <div className="mt-4 space-y-4 empty:mt-0">
+              {show.parts && (
+                <ExtraBox
+                  title="Parts & accessories sold"
+                  icon={Wrench}
+                  onRemove={() => {
+                    setParts([]);
+                    close('parts');
+                  }}
+                >
+                  <PartSearch onPick={(p) => addPart(p.id)} placeholder="Type the part name, or scan its barcode" />
+                  {parts.length > 0 && (
+                    <div className="mt-3 space-y-2">
+                      {parts.map((l) => {
+                        const part = derived.partById.get(l.partId);
+                        const stock = derived.partQty.get(l.partId) || 0;
+                        const used = l.qty + freeItems.filter((f) => f.partId === l.partId).reduce((t, f) => t + f.qty, 0);
+                        return (
+                          <div key={l.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 rounded-lg border p-2.5 sm:grid-cols-[minmax(0,1fr)_72px_110px_100px_auto]">
+                            <div className="col-span-2 min-w-0 sm:col-span-1">
+                              <div className="truncate font-medium">{part?.name}</div>
+                              <div className={cn('text-xs', used > stock && mode !== 'booking' ? 'text-destructive' : 'text-muted-foreground')}>
+                                {stock} in stock · {rs(l.qty * l.price - (l.discount || 0))}
+                              </div>
+                            </div>
+                            <Field label="Qty">
+                              <NumberInput value={l.qty} onChange={(n) => setParts((ps) => ps.map((p) => (p.key === l.key ? { ...p, qty: Math.max(1, Math.floor(n)) } : p)))} min={1} step={1} />
+                            </Field>
+                            <Field label="Price">
+                              <NumberInput value={l.price} onChange={(n) => setParts((ps) => ps.map((p) => (p.key === l.key ? { ...p, price: n } : p)))} min={0} />
+                            </Field>
+                            <Field label="Discount">
+                              <NumberInput value={l.discount || ''} onChange={(n) => setParts((ps) => ps.map((p) => (p.key === l.key ? { ...p, discount: n } : p)))} min={0} placeholder="0" />
+                            </Field>
+                            <Button variant="ghost" size="icon" title="Remove" onClick={() => setParts((ps) => ps.filter((p) => p.key !== l.key))}>
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
+                  )}
+                </ExtraBox>
+              )}
 
-              <Separator />
+              {show.free && (
+                <ExtraBox
+                  title="Free gift (helmet, extra charger...)"
+                  icon={Gift}
+                  onRemove={() => {
+                    setFreeItems([]);
+                    close('free');
+                  }}
+                >
+                  <PartSearch onPick={(p) => addFree(p.id)} placeholder="Type the item name, or scan its barcode" />
+                  {freeItems.length > 0 && (
+                    <div className="mt-3 space-y-2">
+                      {freeItems.map((f) => {
+                        const part = derived.partById.get(f.partId);
+                        return (
+                          <div key={f.key} className="flex items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate">
+                              {part?.name} <span className="text-sm text-muted-foreground">({derived.partQty.get(f.partId) || 0} in stock)</span>
+                            </span>
+                            <NumberInput
+                              className="w-20"
+                              value={f.qty}
+                              onChange={(n) => setFreeItems((fs) => fs.map((x) => (x.key === f.key ? { ...x, qty: Math.max(1, Math.floor(n)) } : x)))}
+                              min={1}
+                              step={1}
+                            />
+                            <span className="w-12 text-right text-sm font-medium text-success">Free</span>
+                            <Button variant="ghost" size="icon" title="Remove" onClick={() => setFreeItems((fs) => fs.filter((x) => x.key !== f.key))}>
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </ExtraBox>
+              )}
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-medium">Other charges</p>
-                  <Button variant="outline" size="sm" onClick={() => setCharges((c) => [...c, { key: newId(), description: '', amount: 0 }])}>
-                    <Plus className="mr-1 h-3.5 w-3.5" /> Add charge
-                  </Button>
-                </div>
-                {charges.map((c) => (
-                  <div key={c.key} className="flex items-center gap-2">
-                    <Input
-                      value={c.description}
-                      placeholder="e.g. Accessories fitting, delivery"
-                      onChange={(e) => setCharges((cs) => cs.map((x) => (x.key === c.key ? { ...x, description: e.target.value } : x)))}
-                    />
-                    <NumberInput
-                      className="w-32"
-                      value={c.amount || ''}
-                      placeholder="Amount"
-                      onChange={(n) => setCharges((cs) => cs.map((x) => (x.key === c.key ? { ...x, amount: n } : x)))}
-                      min={0}
-                    />
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setCharges((cs) => cs.filter((x) => x.key !== c.key))}>
-                      <Trash2 className="h-4 w-4" />
+              {show.registration && (
+                <ExtraBox title="Registration & number plate" icon={FileText} onRemove={() => setRegOn(false)}>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Registration fee (Rs)">
+                      <NumberInput value={regFee} onChange={setRegFee} min={0} />
+                    </Field>
+                    <Field label="Number plate charge (Rs)">
+                      <NumberInput value={plateCharge} onChange={setPlateCharge} min={0} />
+                    </Field>
+                  </div>
+                </ExtraBox>
+              )}
+
+              {show.tradeIn && (
+                <ExtraBox
+                  title="Old scooter in exchange (trade-in)"
+                  icon={ArrowRightLeft}
+                  onRemove={() => {
+                    setTradeInOn(false);
+                    setTradeIn(emptyTradeIn());
+                  }}
+                >
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Model of old scooter" required>
+                      <Select value={tradeIn.modelId} onValueChange={(v) => setTradeIn((t) => ({ ...t, modelId: v }))}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Choose model" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {allModels.map((m) => (
+                            <SelectItem key={m.id} value={m.id}>
+                              {m.brand} {m.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field label="Value given to customer (Rs)" required>
+                      <NumberInput value={tradeIn.agreedValue || ''} onChange={(n) => setTradeIn((t) => ({ ...t, agreedValue: n }))} min={0} />
+                    </Field>
+                    <Field label="Motor number" required>
+                      <Input className="font-mono uppercase" value={tradeIn.motorNo} onChange={(e) => setTradeIn((t) => ({ ...t, motorNo: e.target.value }))} />
+                    </Field>
+                    <Field label="Chassis number" required>
+                      <Input className="font-mono uppercase" value={tradeIn.chassisNo} onChange={(e) => setTradeIn((t) => ({ ...t, chassisNo: e.target.value }))} />
+                    </Field>
+                    <Field label="Colour" required>
+                      <Input list="trade-in-colours" value={tradeIn.color} onChange={(e) => setTradeIn((t) => ({ ...t, color: e.target.value }))} />
+                      <datalist id="trade-in-colours">
+                        {settings.colors.map((c) => (
+                          <option key={c} value={c} />
+                        ))}
+                      </datalist>
+                    </Field>
+                    <Field label="Year">
+                      <NumberInput value={tradeIn.year} onChange={(n) => setTradeIn((t) => ({ ...t, year: Math.floor(n) }))} step={1} />
+                    </Field>
+                    <Field label="Resale price (Rs)" hint="Price to sell it again (optional)">
+                      <NumberInput value={tradeIn.resalePrice || ''} onChange={(n) => setTradeIn((t) => ({ ...t, resalePrice: n }))} min={0} />
+                    </Field>
+                    <Field label="Condition">
+                      <Input value={tradeIn.conditionNotes} onChange={(e) => setTradeIn((t) => ({ ...t, conditionNotes: e.target.value }))} placeholder="Scratches, battery health..." />
+                    </Field>
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">It goes into stock as a used scooter, and its value is taken off the price.</p>
+                </ExtraBox>
+              )}
+
+              {show.charges && (
+                <ExtraBox
+                  title="Other charges"
+                  icon={Receipt}
+                  onRemove={() => {
+                    setCharges([]);
+                    close('charges');
+                  }}
+                >
+                  <div className="space-y-2">
+                    {charges.map((c) => (
+                      <div key={c.key} className="flex items-center gap-2">
+                        <Input
+                          value={c.description}
+                          placeholder="e.g. Fitting, delivery"
+                          onChange={(e) => setCharges((cs) => cs.map((x) => (x.key === c.key ? { ...x, description: e.target.value } : x)))}
+                        />
+                        <NumberInput
+                          className="w-32"
+                          value={c.amount || ''}
+                          placeholder="Rs"
+                          onChange={(n) => setCharges((cs) => cs.map((x) => (x.key === c.key ? { ...x, amount: n } : x)))}
+                          min={0}
+                        />
+                        <Button variant="ghost" size="icon" title="Remove" onClick={() => setCharges((cs) => cs.filter((x) => x.key !== c.key))}>
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    ))}
+                    <Button variant="outline" size="sm" onClick={() => setCharges((c) => [...c, { key: newId(), description: '', amount: 0 }])}>
+                      <Plus className="h-4 w-4" /> Add a charge
                     </Button>
                   </div>
-                ))}
-              </div>
-
-              {hasScooter && (
-                <>
-                  <Separator />
-                  <div className="space-y-3">
-                    <label className="flex items-center justify-between gap-2 text-sm font-medium">
-                      <span className="flex items-center gap-1.5">
-                        <FileText className="h-4 w-4" /> Registration and number plate
-                      </span>
-                      <Switch checked={regOn} onCheckedChange={setRegOn} />
-                    </label>
-                    {regOn && (
-                      <div className="grid grid-cols-2 gap-3">
-                        <Field label="Registration fee">
-                          <NumberInput value={regFee} onChange={setRegFee} min={0} />
-                        </Field>
-                        <Field label="Number plate charge">
-                          <NumberInput value={plateCharge} onChange={setPlateCharge} min={0} />
-                        </Field>
-                      </div>
-                    )}
-                  </div>
-                </>
+                </ExtraBox>
               )}
-            </CardContent>
-          </Card>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center justify-between gap-2 text-base">
-                <span className="flex items-center gap-2">
-                  <ArrowRightLeft className="h-4 w-4" /> 4. Trade-in (old scooter as part payment)
-                </span>
-                <Switch checked={tradeInOn} onCheckedChange={setTradeInOn} />
-              </CardTitle>
-            </CardHeader>
-            {tradeInOn && (
-              <CardContent className="space-y-3">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Model of old scooter" required>
-                    <Select value={tradeIn.modelId} onValueChange={(v) => setTradeIn((t) => ({ ...t, modelId: v }))}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Choose model" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {allModels.map((m) => (
-                          <SelectItem key={m.id} value={m.id}>
-                            {m.brand} {m.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field label="Colour" required>
-                    <Input list="trade-in-colours" value={tradeIn.color} onChange={(e) => setTradeIn((t) => ({ ...t, color: e.target.value }))} />
-                    <datalist id="trade-in-colours">
-                      {settings.colors.map((c) => (
-                        <option key={c} value={c} />
-                      ))}
-                    </datalist>
-                  </Field>
-                  <Field label="Motor number" required>
-                    <Input className="font-mono uppercase" value={tradeIn.motorNo} onChange={(e) => setTradeIn((t) => ({ ...t, motorNo: e.target.value }))} />
-                  </Field>
-                  <Field label="Chassis number" required>
-                    <Input className="font-mono uppercase" value={tradeIn.chassisNo} onChange={(e) => setTradeIn((t) => ({ ...t, chassisNo: e.target.value }))} />
-                  </Field>
-                  <Field label="Year">
-                    <NumberInput value={tradeIn.year} onChange={(n) => setTradeIn((t) => ({ ...t, year: Math.floor(n) }))} step={1} />
-                  </Field>
-                  <Field label="Agreed value" required>
-                    <NumberInput value={tradeIn.agreedValue || ''} onChange={(n) => setTradeIn((t) => ({ ...t, agreedValue: n }))} min={0} />
-                  </Field>
-                  <Field label="Resale price">
-                    <NumberInput value={tradeIn.resalePrice || ''} onChange={(n) => setTradeIn((t) => ({ ...t, resalePrice: n }))} min={0} />
-                  </Field>
-                  <Field label="Condition notes">
-                    <Input value={tradeIn.conditionNotes} onChange={(e) => setTradeIn((t) => ({ ...t, conditionNotes: e.target.value }))} placeholder="Scratches, battery health..." />
-                  </Field>
-                </div>
-                <p className="text-xs text-muted-foreground">The old scooter goes into stock as a Used unit, with the agreed value as its cost.</p>
-              </CardContent>
-            )}
-          </Card>
-
-          <Card>
-            <CardContent className="pt-6">
-              <Field label="Notes on this sale">
-                <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="Optional" />
-              </Field>
-            </CardContent>
-          </Card>
+              {show.notes && (
+                <ExtraBox
+                  title="Note on this sale"
+                  icon={StickyNote}
+                  onRemove={() => {
+                    setNotes('');
+                    close('notes');
+                  }}
+                >
+                  <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="e.g. Delivery after Eid" autoFocus={!notes} />
+                </ExtraBox>
+              )}
+            </div>
+          </Step>
         </div>
 
         {/* Right: payment */}
-        <div className="space-y-4 lg:sticky lg:top-4 lg:self-start">
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">5. Payment</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-                {MODES.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      setMode(m);
-                      setSplitsTouched(false);
-                    }}
-                    className={cn(
-                      'rounded-md px-2 py-1.5 text-sm font-medium transition',
-                      mode === m ? 'bg-background text-foreground shadow' : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    {PAYMENT_MODE_LABEL[m].replace(' (advance)', '').replace(' plan', '')}
-                  </button>
-                ))}
+        <div className="lg:sticky lg:top-4 lg:self-start">
+          <Step n={4} title="Payment" done={false} icon={Banknote}>
+            <div className="space-y-4">
+              <div>
+                <p className="mb-2 text-[15px] font-medium">How does the customer pay?</p>
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How does the customer pay?">
+                  {MODES.map((m) => {
+                    const info = MODE_INFO[m];
+                    const active = mode === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setMode(m);
+                          setSplitsTouched(false);
+                        }}
+                        className={cn(
+                          'flex items-start gap-2.5 rounded-xl border-2 p-3 text-left transition-colors',
+                          active ? 'border-primary bg-primary/10' : 'border-border bg-card hover:border-primary/40 hover:bg-muted/50'
+                        )}
+                      >
+                        <info.icon className={cn('mt-0.5 h-5 w-5 shrink-0', active ? 'text-primary' : 'text-muted-foreground')} />
+                        <span className="min-w-0">
+                          <span className={cn('block text-[15px] font-semibold leading-tight', active && 'text-primary')}>{info.title}</span>
+                          <span className="block text-[13px] leading-snug text-muted-foreground">{info.text}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <p className="text-xs text-muted-foreground">{modeHint[mode]}</p>
 
-              <Field label="Date">
-                <Input type="date" value={saleDate} max={todayStr()} onChange={(e) => setSaleDate(e.target.value || todayStr())} />
-              </Field>
-
-              <div className="space-y-1 rounded-lg border p-3 text-sm">
-                <Row label="Items" value={rs(calc.totals.subtotal)} />
+              {/* The bill */}
+              <div className="space-y-1.5 rounded-xl border bg-muted/30 p-3.5 text-[15px]">
+                <Row label="Price" value={rs(calc.totals.subtotal)} />
                 {calc.totals.chargesTotal > 0 && <Row label="Charges" value={rs(calc.totals.chargesTotal)} />}
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted-foreground">Extra discount</span>
-                  <NumberInput className="h-8 w-28 text-right" value={discount || ''} onChange={setDiscount} min={0} placeholder="0" />
+                  <span className="text-muted-foreground">Discount</span>
+                  <NumberInput className="h-9 w-32 bg-card text-right" value={discount || ''} onChange={setDiscount} min={0} placeholder="0" />
                 </div>
-                {calc.totals.discount > 0 && <Row label="Total discount" value={`- ${rs(calc.totals.discount)}`} />}
-                {markup > 0 && <Row label={`Markup ${plan.markupPct}%`} value={rs(markup)} />}
-                <Separator className="my-1.5" />
+                {calc.totals.discount > 0 && discount !== calc.totals.discount && <Row label="Total discount" value={`- ${rs(calc.totals.discount)}`} />}
+                {markup > 0 && <Row label={`Installment markup ${plan.markupPct}%`} value={rs(markup)} />}
+                <Separator className="my-1" />
                 <Row label="Total" value={rs(total)} strong />
-                {tradeInValue > 0 && <Row label="Trade-in" value={`- ${rs(tradeInValue)}`} />}
+                {tradeInValue > 0 && <Row label="Old scooter" value={`- ${rs(tradeInValue)}`} />}
                 {availableCredit > 0 && (
                   <label className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2">
@@ -712,27 +765,25 @@ export default function NewSale() {
                     {creditUsed > 0 && <span className="tabular-nums">- {rs(creditUsed)}</span>}
                   </label>
                 )}
-                <Row label={mode === 'booking' ? 'Price to be paid' : 'Amount due'} value={rs(Math.max(0, dueAfterCredits))} strong />
-                {calc.error && <p className="pt-1 text-xs text-destructive">{calc.error}</p>}
+                {(tradeInValue > 0 || creditUsed > 0) && <Row label="Customer has to pay" value={rs(Math.max(0, dueAfterCredits))} strong />}
+                {calc.error && <p className="pt-1 text-sm text-destructive">{calc.error}</p>}
               </div>
 
               {mode === 'installment' && (
-                <div className="rounded-lg border p-3">
-                  <p className="mb-3 text-sm font-medium">Installment plan</p>
+                <div className="rounded-xl border p-3.5">
+                  <p className="mb-3 text-[15px] font-semibold">Installment plan</p>
                   <PlanEditor value={plan} onChange={setPlan} price={planPrice} />
                 </div>
               )}
 
               {mode === 'partial' && (
-                <Field label="Promised date for the rest">
+                <Field label="When will the rest be paid?" hint="Optional: shown in the recovery list">
                   <Input type="date" value={promisedDate} min={todayStr()} onChange={(e) => setPromisedDate(e.target.value)} />
                 </Field>
               )}
 
               <div className="space-y-2">
-                <p className="text-sm font-medium">
-                  {mode === 'installment' ? 'Down payment received' : mode === 'booking' ? 'Advance (token) received' : mode === 'partial' ? 'Amount received now' : 'Payment received'}
-                </p>
+                <p className="text-[15px] font-semibold">{receivedLabel}</p>
                 <PaymentSplitsEditor
                   value={splits}
                   onChange={(v) => {
@@ -742,22 +793,43 @@ export default function NewSale() {
                   target={target}
                   compact
                 />
-                <Input value={paymentNote} onChange={(e) => setPaymentNote(e.target.value)} placeholder="Payment note (optional)" />
               </div>
 
               {(mode === 'partial' || mode === 'booking') && (
-                <div className={cn('rounded-lg p-2 text-center text-sm font-medium', balanceAfter > 0 ? 'bg-destructive/10 text-destructive' : 'bg-success/10 text-success')}>
-                  {balanceAfter > 0 ? `Balance after this: ${rs(balanceAfter)}` : 'Nothing left to pay'}
+                <div className={cn('rounded-lg p-2.5 text-center text-[15px] font-semibold', balanceAfter > 0 ? 'bg-destructive/10 text-destructive' : 'bg-success/10 text-success')}>
+                  {balanceAfter > 0 ? `Still to pay after this: ${rs(balanceAfter)}` : 'Nothing left to pay'}
                 </div>
               )}
 
-              <Button className="w-full" size="lg" onClick={() => void submit()} disabled={busy || !customerId || nothingToSell}>
-                {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-                {mode === 'booking' ? 'Save booking' : 'Save sale'}
-                {paidNow > 0 ? ` · ${rs(paidNow)}` : ''}
-              </Button>
-            </CardContent>
-          </Card>
+              {moreDetails ? (
+                <div className="grid gap-3 rounded-lg border p-3">
+                  <Field label="Date of sale">
+                    <Input type="date" value={saleDate} max={todayStr()} onChange={(e) => setSaleDate(e.target.value || todayStr())} />
+                  </Field>
+                  <Field label="Payment note">
+                    <Input value={paymentNote} onChange={(e) => setPaymentNote(e.target.value)} placeholder="Optional" />
+                  </Field>
+                </div>
+              ) : (
+                <button type="button" className="text-sm font-medium text-primary hover:underline" onClick={() => setMoreDetails(true)}>
+                  Date: {saleDate === todayStr() ? 'Today' : fmtDate(saleDate)} · change date or add a payment note
+                </button>
+              )}
+
+              <div className="space-y-2">
+                <Button
+                  className="h-14 w-full bg-emerald-600 text-[17px] font-bold text-white hover:bg-emerald-500"
+                  onClick={() => void submit()}
+                  disabled={busy || !customerId || nothingToSell}
+                >
+                  {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
+                  {mode === 'booking' ? 'Save booking' : 'Save sale'}
+                  {paidNow > 0 ? ` · ${rs(paidNow)}` : ''}
+                </Button>
+                {missing && <p className="text-center text-sm font-medium text-warning">{missing}</p>}
+              </div>
+            </div>
+          </Step>
         </div>
       </div>
 
@@ -779,9 +851,60 @@ export default function NewSale() {
   );
 }
 
+/** A numbered step of the sale: a card with a round number, a title and a tick once it is done. */
+function Step({ n, title, subtitle, done, icon: Icon, children }: { n: number; title: string; subtitle?: string; done?: boolean; icon: LucideIcon; children: ReactNode }) {
+  return (
+    <Card>
+      <CardContent className="p-5">
+        <div className="mb-4 flex items-center gap-3">
+          <span
+            className={cn(
+              'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[15px] font-bold',
+              done ? 'bg-success text-success-foreground' : 'bg-primary text-primary-foreground'
+            )}
+          >
+            {done ? <Check className="h-4 w-4" /> : n}
+          </span>
+          <h2 className="flex items-center gap-2 text-lg font-semibold">
+            <Icon className="h-5 w-5 text-muted-foreground" /> {title}
+          </h2>
+          {subtitle && <span className="text-sm text-muted-foreground">({subtitle})</span>}
+        </div>
+        {children}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ExtraButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }) {
+  return (
+    <Button type="button" variant="outline" onClick={onClick} className="h-10 border-dashed">
+      <Plus className="h-4 w-4 text-primary" />
+      <Icon className="h-4 w-4 text-muted-foreground" />
+      {label}
+    </Button>
+  );
+}
+
+function ExtraBox({ title, icon: Icon, onRemove, children }: { title: string; icon: LucideIcon; onRemove: () => void; children: ReactNode }) {
+  return (
+    <div className="rounded-xl border bg-muted/20 p-3.5">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-[15px] font-semibold">
+          <Icon className="h-4 w-4 text-muted-foreground" /> {title}
+        </p>
+        <Button type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" onClick={onRemove}>
+          <X className="h-4 w-4" /> Remove
+        </Button>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className={cn('flex justify-between gap-2', strong && 'text-base font-semibold')}>
+    <div className={cn('flex justify-between gap-2', strong && 'text-[17px] font-bold')}>
       <span className={strong ? '' : 'text-muted-foreground'}>{label}</span>
       <span className="tabular-nums">{value}</span>
     </div>
@@ -812,48 +935,54 @@ function ResultBody({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
+        <DialogTitle className="flex items-center gap-2 text-xl">
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-success text-success-foreground">
+            <Check className="h-5 w-5" />
+          </span>
           {isBooking ? 'Booking' : 'Sale'} {sale.number} saved
         </DialogTitle>
-        <DialogDescription>
-          {derived.customerById.get(sale.customerId)?.name} · Total {rs(sale.total)} · Paid {rs(fin?.paid || 0)} · Balance {rs(fin?.balance || 0)}
+        <DialogDescription className="text-[15px]">
+          {derived.customerById.get(sale.customerId)?.name} · Total {rs(sale.total)} · Paid {rs(fin?.paid || 0)} · Still to pay {rs(fin?.balance || 0)}
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-2">
-          <Button variant="outline" onClick={() => onPrint('invoice')}>
-            <Printer className="mr-1.5 h-4 w-4" /> {isBooking ? 'Booking receipt' : 'Sale invoice'}
-          </Button>
-          {!isBooking && hasUnit && (
-            <Button variant="outline" onClick={() => onPrint('delivery')}>
-              <Printer className="mr-1.5 h-4 w-4" /> Delivery note
+        <div>
+          <p className="mb-2 text-[15px] font-medium">Print for the customer</p>
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="outline" onClick={() => onPrint('invoice')}>
+              <Printer className="h-4 w-4" /> {isBooking ? 'Booking receipt' : 'Sale invoice'}
             </Button>
-          )}
-          {!isBooking && hasUnit && (
-            <Button variant="outline" onClick={() => onPrint('warranty')}>
-              <Printer className="mr-1.5 h-4 w-4" /> Warranty card
-            </Button>
-          )}
-          {sale.plan && (
-            <Button variant="outline" onClick={() => onPrint('schedule')}>
-              <Printer className="mr-1.5 h-4 w-4" /> Installment schedule
-            </Button>
-          )}
+            {!isBooking && hasUnit && (
+              <Button variant="outline" onClick={() => onPrint('delivery')}>
+                <Printer className="h-4 w-4" /> Delivery note
+              </Button>
+            )}
+            {!isBooking && hasUnit && (
+              <Button variant="outline" onClick={() => onPrint('warranty')}>
+                <Printer className="h-4 w-4" /> Warranty card
+              </Button>
+            )}
+            {sale.plan && (
+              <Button variant="outline" onClick={() => onPrint('schedule')}>
+                <Printer className="h-4 w-4" /> Installment card
+              </Button>
+            )}
+          </div>
         </div>
         {moneyReceipts.length > 0 && (
           <div className="space-y-2">
-            <p className="text-sm font-medium">Receipts</p>
+            <p className="text-[15px] font-medium">Payment receipt</p>
             {moneyReceipts.map((r) => (
-              <div key={r.id} className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm">
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5">
                 <span>
                   {r.receiptNo} · <b className="tabular-nums">{rs(r.amount)}</b>
                 </span>
                 <span className="flex gap-1">
-                  <Button variant="ghost" size="sm" onClick={() => onPrintReceipt(r)}>
-                    <Printer className="mr-1 h-4 w-4" /> Print
+                  <Button variant="outline" size="sm" onClick={() => onPrintReceipt(r)}>
+                    <Printer className="h-4 w-4" /> Print
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => onWhatsApp(r)}>
-                    <MessageCircle className="mr-1 h-4 w-4" /> WhatsApp
+                  <Button variant="outline" size="sm" onClick={() => onWhatsApp(r)}>
+                    <MessageCircle className="h-4 w-4" /> WhatsApp
                   </Button>
                 </span>
               </div>
@@ -866,10 +995,10 @@ function ResultBody({
       </div>
       <DialogFooter className="gap-2">
         <Button variant="outline" onClick={onOpen}>
-          Open {isBooking ? 'booking' : 'sale'}
+          Open this {isBooking ? 'booking' : 'sale'}
         </Button>
-        <Button onClick={onNew}>
-          <Plus className="mr-1.5 h-4 w-4" /> New sale
+        <Button className="bg-emerald-600 text-white hover:bg-emerald-500" onClick={onNew}>
+          <Plus className="h-4 w-4" /> Next sale
         </Button>
       </DialogFooter>
     </>

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Banknote, CalendarClock, Download, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -29,7 +30,17 @@ export default function Expenses() {
   const [account, setAccount] = useState(ALL);
   const [branch, setBranch] = useState(ALL_BRANCHES);
   const [q, setQ] = useState('');
-  const [adding, setAdding] = useState(false);
+  // "Add expense" on the home screen opens the form straight away (?add=1).
+  const [params, setParams] = useSearchParams();
+  const [adding, setAddingState] = useState(() => params.get('add') === '1');
+  const setAdding = (open: boolean) => {
+    setAddingState(open);
+    if (!open && params.has('add')) {
+      const next = new URLSearchParams(params);
+      next.delete('add');
+      setParams(next, { replace: true });
+    }
+  };
   const [editing, setEditing] = useState<Expense | undefined>();
   const [deleting, setDeleting] = useState<Expense | null>(null);
   const [recurringForm, setRecurringForm] = useState<{ open: boolean; item?: RecurringExpense }>({ open: false });
@@ -195,7 +206,6 @@ export default function Expenses() {
         <EmptyState
           icon={<Banknote className="h-8 w-8" />}
           title="No expenses in this period"
-          text="Change the dates or filters, or add an expense."
           action={
             <Button onClick={() => setAdding(true)}>
               <Plus className="mr-1.5 h-4 w-4" /> Add expense
@@ -354,7 +364,7 @@ export default function Expenses() {
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete expense ${deleting?.number || ''}?`}
-        description={deleting ? `${deleting.category} ${rs(deleting.amount)} on ${fmtDate(deleting.date)}. The deletion is recorded in the activity log.` : ''}
+        description={deleting ? `${deleting.category} ${rs(deleting.amount)} on ${fmtDate(deleting.date)}.` : ''}
         confirmText="Delete"
         destructive
         onConfirm={confirmDelete}

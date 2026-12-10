@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Cloud, CloudOff, Database, Download, Loader2, RefreshCw, Save, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Cloud, Database, Download, FolderOpen, FolderSync, HardDrive, Loader2, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -16,6 +16,7 @@ import { ROLE_LABEL } from '@/lib/showroom/permissions';
 import { cmpText, fmtDateTime, todayStr } from '@/lib/showroom/format';
 import type { OutboxItem } from '@/data/localDb';
 import type { MessagingSettings } from '@/types/showroom';
+import { BACKUP_SAVED_EVENT, desktopBackup, fileSize, saveBackupNow } from '@/lib/desktopBackup';
 import { ConfirmDialog } from './ConfirmDialog';
 
 const PLACEHOLDERS = ['{name}', '{amount}', '{seq}', '{date}', '{model}', '{store}', '{receipt}', '{balance}'];
@@ -44,7 +45,7 @@ export function MessagingTab() {
       <Card>
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
-            WhatsApp and SMS reminders <Badge variant="outline" className="border-warning/30 bg-warning/10 text-warning">Automatic sending: switched on later</Badge>
+            WhatsApp and SMS reminders
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -70,7 +71,7 @@ export function MessagingTab() {
               <NumberInput value={m.daysBefore} onChange={(n) => set({ daysBefore: n })} min={0} step={1} />
             </Field>
           </div>
-          <div className="grid gap-3 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
             <Field label="Reminder before due date">
               <Textarea rows={4} value={m.reminderTemplate} onChange={(e) => set({ reminderTemplate: e.target.value })} />
             </Field>
@@ -82,8 +83,7 @@ export function MessagingTab() {
             </Field>
           </div>
           <p className="text-xs text-muted-foreground">
-            Placeholders: {PLACEHOLDERS.join(' ')} are replaced with the customer name, amount, installment number, due date, scooter model,
-            showroom name, receipt number and remaining balance.
+            Filled in automatically: {PLACEHOLDERS.join(' ')}
           </p>
           <div className="flex justify-end">
             <Button onClick={() => void save()} disabled={busy}>
@@ -153,6 +153,101 @@ function downloadText(fileName: string, text: string, type = 'application/json')
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Desktop app on this computer only: where the daily backup files go, and the latest one. */
+function AutoBackupCard() {
+  const { exportBackup } = useShowroom();
+  const [status, setStatus] = useState<DesktopBackupStatus | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      desktopBackup
+        ?.status()
+        .then((s) => alive && setStatus(s))
+        .catch(() => undefined);
+    void load();
+    // The automatic backup may write a file while this screen is open.
+    window.addEventListener(BACKUP_SAVED_EVENT, load);
+    return () => {
+      alive = false;
+      window.removeEventListener(BACKUP_SAVED_EVENT, load);
+    };
+  }, []);
+
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key);
+    try {
+      await fn();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const last = status?.backups[0];
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ShieldCheck className="h-4 w-4 text-success" /> Automatic backup
+        </CardTitle>
+        <CardDescription>Saved here every day. The last 10 days are kept.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="rounded-lg border bg-muted/40 px-3 py-2.5">
+          <div className="text-xs text-muted-foreground">Folder</div>
+          <div className="break-all font-mono text-[13px]">{status?.folder || '...'}</div>
+        </div>
+        <p className="text-sm">
+          {last ? (
+            <>
+              Last backup: <span className="font-medium">{fmtDateTime(last.savedAt)}</span>{' '}
+              <span className="text-muted-foreground">({fileSize(last.size)})</span>
+            </>
+          ) : (
+            <span className="text-muted-foreground">No backup yet.</span>
+          )}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            disabled={!!busy}
+            onClick={() =>
+              void run('now', async () => {
+                setStatus(await saveBackupNow(exportBackup));
+                toast.success('Backup saved');
+              })
+            }
+          >
+            {busy === 'now' ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ShieldCheck className="mr-1.5 h-4 w-4" />} Back up now
+          </Button>
+          <Button variant="outline" disabled={!!busy} onClick={() => void run('open', async () => desktopBackup?.openFolder())}>
+            <FolderOpen className="mr-1.5 h-4 w-4" /> Open folder
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!!busy}
+            onClick={() =>
+              void run('choose', async () => {
+                const next = await desktopBackup?.chooseFolder();
+                if (!next) return;
+                setStatus(await saveBackupNow(exportBackup));
+                toast.success('Backups now go to the new folder');
+              })
+            }
+          >
+            <FolderSync className="mr-1.5 h-4 w-4" /> Change folder
+          </Button>
+        </div>
+        <p className="text-[13px] text-muted-foreground">
+          Copy this folder to a USB drive now and then.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 /** Cloud sync, failed changes, backup and restore, sample data. */
 export function DataTab() {
   const { sync, syncNow } = useShowroomSync();
@@ -196,13 +291,13 @@ export function DataTab() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
-            {sync.mode === 'cloud' ? <Cloud className="h-5 w-5 text-primary" /> : <CloudOff className="h-5 w-5 text-muted-foreground" />}
-            {sync.mode === 'cloud' ? 'Cloud database (Supabase)' : 'Saved on this device only'}
+            {sync.mode === 'cloud' ? <Cloud className="h-5 w-5 text-primary" /> : <HardDrive className="h-5 w-5 text-muted-foreground" />}
+            {sync.mode === 'cloud' ? 'Cloud database (Supabase)' : 'Saved on this computer'}
           </CardTitle>
           <CardDescription>
             {sync.mode === 'cloud'
               ? 'Every change is saved on this device first and uploaded automatically, so the app keeps working without internet. Other PCs, tablets and phones get the changes live.'
-              : 'The cloud is not connected (no Supabase URL in the .env file). Data stays in this browser / PC: download a backup regularly.'}
+              : 'All data is kept on this computer.'}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -292,13 +387,17 @@ export function DataTab() {
         </Card>
       )}
 
+      {sync.mode === 'local' && desktopBackup && <AutoBackupCard />}
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <Database className="h-4 w-4" /> Backup and restore
           </CardTitle>
           <CardDescription>
-            {sync.mode === 'cloud' ? 'All data and photos. Supabase also keeps daily backups.' : 'All data and photos. Keep a copy off this PC.'}
+            {sync.mode === 'cloud'
+              ? 'All data and photos. Supabase also keeps daily backups.'
+              : 'Save a backup file (e.g. on a USB drive), or bring data back from one.'}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
@@ -330,23 +429,29 @@ export function DataTab() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Sparkles className="h-4 w-4" /> Sample data
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          <Button variant="outline" disabled={!!busy} onClick={() => setDemoOpen(true)}>
-            {busy === 'demo' ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Sparkles className="mr-1.5 h-4 w-4" />} Load sample data
-          </Button>
-          {sync.mode === 'local' && (
-            <Button variant="outline" className="text-destructive" disabled={!!busy} onClick={() => { setEraseText(''); setEraseOpen(true); }}>
-              <Trash2 className="mr-1.5 h-4 w-4" /> Erase data on this device
-            </Button>
-          )}
-        </CardContent>
-      </Card>
+      {/* Sample data is for trying the app in development only, never in a showroom's real data. */}
+      {(import.meta.env.DEV || sync.mode === 'local') && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              {import.meta.env.DEV ? <Sparkles className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+              {import.meta.env.DEV ? 'Sample data' : 'Erase data'}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-wrap gap-2">
+            {import.meta.env.DEV && (
+              <Button variant="outline" disabled={!!busy} onClick={() => setDemoOpen(true)}>
+                {busy === 'demo' ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Sparkles className="mr-1.5 h-4 w-4" />} Load sample data
+              </Button>
+            )}
+            {sync.mode === 'local' && (
+              <Button variant="outline" className="text-destructive" disabled={!!busy} onClick={() => { setEraseText(''); setEraseOpen(true); }}>
+                <Trash2 className="mr-1.5 h-4 w-4" /> Erase all data on this computer
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <ConfirmDialog
         open={!!discard}
@@ -393,15 +498,15 @@ export function DataTab() {
       <ConfirmDialog
         open={eraseOpen}
         onOpenChange={setEraseOpen}
-        title="Erase all data on this device?"
-        description="Every scooter, sale, receipt, customer and expense saved in this browser is deleted. This cannot be undone. Download a backup first."
+        title="Erase all data on this computer?"
+        description="Every scooter, sale, receipt, customer and expense saved on this computer is deleted. This cannot be undone. Download a backup first."
         confirmText="Erase everything"
         destructive
         disabled={eraseText !== 'ERASE'}
         onConfirm={() =>
           run('erase', async () => {
             await eraseLocalData();
-            toast.success('Data on this device erased');
+            toast.success('All data on this computer erased');
           })
         }
       >
@@ -415,7 +520,7 @@ export function DataTab() {
 
 /** Own name and password (every role). */
 export function MyAccountTab() {
-  const { user, updateCredentials, canChangeEmail } = useAuth();
+  const { user, updateCredentials } = useAuth();
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -428,7 +533,7 @@ export function MyAccountTab() {
     setBusy(true);
     try {
       if (await updateCredentials(user.email, { fullName: fullName.trim() })) {
-        toast.success(canChangeEmail ? 'Name saved. It shows after you sign in again.' : 'Name saved');
+        toast.success('Name saved');
       }
     } finally {
       setBusy(false);
@@ -452,7 +557,7 @@ export function MyAccountTab() {
   };
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">My account</CardTitle>

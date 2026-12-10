@@ -61,22 +61,20 @@ export const TopBar = memo(function TopBar({ onMenu }: { onMenu: () => void }) {
       <div className="min-w-0 flex-1 md:max-w-md">
         <UnitScanInput
           statuses={['in_stock', 'booked', 'sold_due', 'sold_paid', 'returned']}
-          placeholder="Find a scooter by chassis or motor no."
+          placeholder="Search a scooter: chassis or motor no."
           onSelect={(u) => navigate(`/stock/units/${u.id}`)}
-          className="[&_input]:h-9 [&_input]:bg-muted/60 [&_input]:font-sans [&_input]:normal-case [&_input]:shadow-none [&_input:focus]:bg-card"
+          className="[&_input]:h-10 [&_input]:bg-muted/60 [&_input]:font-sans [&_input]:normal-case [&_input]:shadow-none [&_input:focus]:bg-card"
         />
       </div>
 
       <div className="ml-auto flex items-center gap-1.5 md:gap-2">
         <SyncStatus />
-        {can.sell && pathname !== '/sale' && pathname !== '/dashboard' && (
-          <Button size="sm" className="hidden h-9 sm:inline-flex" onClick={() => navigate('/sale')}>
+        {/* Big screens have New sale at the top of the menu; tablets and phones get it here. */}
+        {can.sell && pathname !== '/sale' && (
+          <Button className="hidden bg-emerald-600 text-white hover:bg-emerald-500 sm:inline-flex lg:hidden" onClick={() => navigate('/sale')}>
             <Plus className="h-4 w-4" /> New sale
           </Button>
         )}
-        <Button variant="ghost" size="icon" onClick={toggle} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>
-          {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
-        </Button>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -88,8 +86,8 @@ export const TopBar = memo(function TopBar({ onMenu }: { onMenu: () => void }) {
                 {initials}
               </span>
               <span className="hidden min-w-0 md:block">
-                <span className="block max-w-[140px] truncate text-[13px] font-semibold leading-tight">{user?.fullName}</span>
-                <span className="block text-xs leading-tight text-muted-foreground">
+                <span className="block max-w-[160px] truncate text-[14px] font-semibold leading-tight">{user?.fullName}</span>
+                <span className="block text-[13px] leading-tight text-muted-foreground">
                   {user ? ROLE_LABEL[user.role] : ''}
                   {branchName ? ` · ${branchName}` : ''}
                 </span>
@@ -105,6 +103,10 @@ export const TopBar = memo(function TopBar({ onMenu }: { onMenu: () => void }) {
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => navigate('/settings?tab=account')}>
               <UserRound className="mr-2 h-4 w-4" /> My account
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={toggle}>
+              {theme === 'dark' ? <Sun className="mr-2 h-4 w-4" /> : <Moon className="mr-2 h-4 w-4" />}
+              {theme === 'dark' ? 'Light screen' : 'Dark screen'}
             </DropdownMenuItem>
             {can.manageSettings && (
               <DropdownMenuItem onSelect={() => navigate('/settings')}>
@@ -133,7 +135,7 @@ function SyncPill({ status, onSync }: { status: SyncState; onSync: () => void })
   const n = (count: number) => `${count} change${count === 1 ? '' : 's'}`;
   let tone = 'text-success bg-success/10';
   let icon = <Cloud className="h-3.5 w-3.5" />;
-  let label = 'Synced';
+  let label = 'Online';
   let detail = status.live
     ? 'Live with other devices'
     : status.lastSyncedAt
@@ -143,8 +145,8 @@ function SyncPill({ status, onSync }: { status: SyncState; onSync: () => void })
   if (status.mode === 'local') {
     tone = 'text-muted-foreground bg-muted';
     icon = <HardDrive className="h-3.5 w-3.5" />;
-    label = 'Local';
-    detail = 'Data is saved on this device only. Connect Supabase in .env to share it between PCs, tablets and phones.';
+    label = 'Saved on this PC';
+    detail = 'All data is on this computer and is backed up every day.';
   } else if (status.server === 'needs-setup') {
     tone = 'text-warning bg-warning/10';
     icon = <AlertTriangle className="h-3.5 w-3.5" />;
@@ -153,7 +155,7 @@ function SyncPill({ status, onSync }: { status: SyncState; onSync: () => void })
   } else if (status.syncing) {
     tone = 'text-primary bg-primary/10';
     icon = <RefreshCw className="h-3.5 w-3.5 animate-spin" />;
-    label = 'Syncing';
+    label = 'Saving online';
     detail = status.pending > 0 ? `Uploading ${n(status.pending)}` : 'Checking for updates';
   } else if (!status.online || status.server === 'unreachable') {
     tone = 'text-warning bg-warning/10';
@@ -163,19 +165,19 @@ function SyncPill({ status, onSync }: { status: SyncState; onSync: () => void })
   } else if (status.failed > 0) {
     tone = 'text-destructive bg-destructive/10';
     icon = <AlertTriangle className="h-3.5 w-3.5" />;
-    label = `${status.failed} not synced`;
+    label = `${status.failed} not saved online`;
     detail = 'The server refused some changes. See Settings > Data & sync.';
   } else if (status.pending > 0) {
     tone = 'text-warning bg-warning/10';
     icon = <CloudUpload className="h-3.5 w-3.5" />;
-    label = `${status.pending} pending`;
+    label = `${status.pending} waiting to upload`;
     detail = 'Uploading automatically';
   }
 
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className={cn('hidden h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-opacity hover:opacity-80 sm:flex', tone)}>
+        <button type="button" className={cn('hidden h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-opacity hover:opacity-80 sm:flex', tone)}>
           {icon}
           {label}
         </button>
@@ -184,7 +186,7 @@ function SyncPill({ status, onSync }: { status: SyncState; onSync: () => void })
         <div className="flex items-start gap-3">
           <span className={cn('mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', tone)}>{icon}</span>
           <div className="min-w-0 space-y-1">
-            <p className="text-sm font-semibold">{status.mode === 'local' ? 'Local mode' : 'Cloud sync'}</p>
+            <p className="text-sm font-semibold">{status.mode === 'local' ? 'This computer' : 'Cloud sync'}</p>
             <p className="text-xs text-muted-foreground">{detail}</p>
             {status.lastError && status.mode === 'cloud' && <p className="break-words text-xs text-destructive">{status.lastError}</p>}
           </div>

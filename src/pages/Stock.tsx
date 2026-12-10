@@ -56,7 +56,7 @@ export default function Stock() {
         actions={
           can.purchase && (
             <Button onClick={() => navigate('/purchases/new')}>
-              <Plus className="h-4 w-4" /> Stock-in
+              <Plus className="h-4 w-4" /> Add stock
             </Button>
           )
         }
@@ -64,8 +64,8 @@ export default function Stock() {
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="mb-4">
           <TabsTrigger value="scooters">Scooters</TabsTrigger>
-          <TabsTrigger value="models">Models</TabsTrigger>
           <TabsTrigger value="parts">Parts & accessories</TabsTrigger>
+          <TabsTrigger value="models">Models</TabsTrigger>
         </TabsList>
         <TabsContent value="scooters">
           <ScootersTab />
@@ -95,6 +95,7 @@ function ScootersTab() {
   const [condition, setCondition] = useState(ANY);
   const [branch, setBranch] = useState(ALL_BRANCHES);
   const [aging, setAging] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<ScooterUnit | null>(null);
@@ -136,42 +137,35 @@ function ScootersTab() {
   const selectedUnits = units.filter((u) => selected.has(u.id));
 
   const { visible, more } = useShowMore(rows);
+  const extraFilters = (colour !== ANY ? 1 : 0) + (condition !== ANY ? 1 : 0) + (branch !== ALL_BRANCHES ? 1 : 0) + (aging ? 1 : 0);
+  const clearFilters = () => {
+    setStatus('in_stock');
+    setModelId(ANY);
+    setColour(ANY);
+    setCondition(ANY);
+    setBranch(ALL_BRANCHES);
+    setAging(false);
+    setQ('');
+  };
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <StatTile label="In stock" value={inStock.length} hint={`Value at cost ${rs(stockValue)}`} tone="primary" onClick={() => setStatus('in_stock')} />
-        <StatTile label="Booked" value={booked} tone="warn" onClick={() => setStatus('booked')} />
-        <StatTile label="Sold, balance due" value={soldDue} tone="bad" onClick={() => setStatus('sold_due')} />
-        <StatTile
-          label="Used in stock"
-          value={usedInStock}
-          onClick={() => {
-            setStatus('in_stock');
-            setCondition('used');
-          }}
-        />
-        <StatTile
-          label={`Older than ${settings.agingDays} days`}
-          value={agedCount}
-          tone={agedCount ? 'warn' : undefined}
-          onClick={() => {
-            setStatus('in_stock');
-            setAging(true);
-          }}
-        />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile label="Ready to sell" value={inStock.length} hint={`Cost value ${rs(stockValue)}`} tone="primary" onClick={() => setStatus('in_stock')} />
+        <StatTile label="Booked for customers" value={booked} tone="warn" onClick={() => setStatus('booked')} />
+        <StatTile label="Sold, money still due" value={soldDue} tone="bad" onClick={() => setStatus('sold_due')} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1 md:max-w-xs">
+        <div className="relative min-w-[240px] flex-1 md:max-w-sm">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input className="pl-9" placeholder="Chassis, motor or battery serial" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input className="pl-9" placeholder="Search chassis, motor or battery no." value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <Select value={status} onValueChange={(v) => setStatus(v as UnitStatus)}>
-          <SelectTrigger className="w-44">
+          <SelectTrigger className="w-48">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={ANY}>All statuses</SelectItem>
+            <SelectItem value={ANY}>All scooters</SelectItem>
             {(Object.keys(UNIT_STATUS_LABEL) as UnitStatus[]).map((s) => (
               <SelectItem key={s} value={s}>
                 {UNIT_STATUS_LABEL[s]}
@@ -180,7 +174,7 @@ function ScootersTab() {
           </SelectContent>
         </Select>
         <Select value={modelId} onValueChange={setModelId}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger className="w-52">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -192,51 +186,66 @@ function ScootersTab() {
             ))}
           </SelectContent>
         </Select>
-        <Select value={colour} onValueChange={setColour}>
-          <SelectTrigger className="w-36">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ANY}>All colours</SelectItem>
-            {colours.map((c) => (
-              <SelectItem key={c} value={c}>
-                {c}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={condition} onValueChange={setCondition}>
-          <SelectTrigger className="w-36">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ANY}>New & used</SelectItem>
-            <SelectItem value="new">New</SelectItem>
-            <SelectItem value="used">Used</SelectItem>
-          </SelectContent>
-        </Select>
-        <BranchSelect value={branch} onChange={setBranch} />
-        <Button variant={aging ? 'default' : 'outline'} size="sm" onClick={() => setAging(!aging)}>
-          <SlidersHorizontal className="mr-1.5 h-4 w-4" /> Aged stock
+        <Button variant={showFilters || extraFilters ? 'secondary' : 'outline'} onClick={() => setShowFilters((v) => !v)}>
+          <SlidersHorizontal className="h-4 w-4" /> More filters{extraFilters ? ` (${extraFilters})` : ''}
         </Button>
         <div className="ml-auto flex items-center gap-2">
           {selected.size > 0 && (
-            <Button variant="outline" size="sm" onClick={() => setStickers(selectedUnits)}>
-              <QrCode className="mr-1.5 h-4 w-4" /> QR stickers ({selected.size})
+            <Button variant="outline" onClick={() => setStickers(selectedUnits)}>
+              <QrCode className="h-4 w-4" /> Print QR stickers ({selected.size})
             </Button>
           )}
         </div>
       </div>
 
+      {showFilters && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-3">
+          <Select value={colour} onValueChange={setColour}>
+            <SelectTrigger className="w-40 bg-card">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ANY}>All colours</SelectItem>
+              {colours.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {c}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={condition} onValueChange={setCondition}>
+            <SelectTrigger className="w-40 bg-card">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ANY}>New & used</SelectItem>
+              <SelectItem value="new">New only</SelectItem>
+              <SelectItem value="used">Used only ({usedInStock} in stock)</SelectItem>
+            </SelectContent>
+          </Select>
+          <BranchSelect value={branch} onChange={setBranch} className="bg-card" />
+          <Button variant={aging ? 'default' : 'outline'} onClick={() => setAging(!aging)}>
+            In stock over {settings.agingDays} days ({agedCount})
+          </Button>
+          <Button variant="ghost" onClick={clearFilters}>
+            Clear filters
+          </Button>
+        </div>
+      )}
+
       {rows.length === 0 ? (
         <EmptyState
           icon={<Bike className="h-10 w-10" />}
-          title={units.length ? 'No scooters match the filters' : 'No scooters yet'}
-          text={units.length ? 'Change the filters above.' : 'Scooters enter stock on a purchase invoice (stock-in), or through Excel import.'}
+          title={units.length ? 'No scooters match' : 'No scooters yet'}
+          text={units.length ? 'Change the search or filters above.' : 'Use Add stock to bring in scooters.'}
           action={
             can.purchase && !units.length ? (
               <Button onClick={() => navigate('/purchases/new')}>
-                <Plus className="mr-1.5 h-4 w-4" /> First stock-in
+                <Plus className="h-4 w-4" /> Add stock
+              </Button>
+            ) : units.length ? (
+              <Button variant="outline" onClick={clearFilters}>
+                Clear filters
               </Button>
             ) : undefined
           }
@@ -253,16 +262,14 @@ function ScootersTab() {
                     aria-label="Select all"
                   />
                 </TableHead>
-                <TableHead>Model</TableHead>
-                <TableHead>Colour</TableHead>
-                <TableHead>Chassis no.</TableHead>
-                <TableHead>Motor no.</TableHead>
-                <TableHead>Year</TableHead>
-                <TableHead className="text-right">Cost</TableHead>
+                <TableHead>Scooter</TableHead>
+                <TableHead>Chassis / motor no.</TableHead>
+                {can.seeCost && <TableHead className="text-right">Cost</TableHead>}
                 <TableHead className="text-right">Sale price</TableHead>
-                <TableHead className="text-right">Days</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                <TableHead className="text-right">Days in stock</TableHead>
+                {/* When one status is chosen, every row has it: the column would only repeat it. */}
+                {status === ANY && <TableHead>Status</TableHead>}
+                <TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -275,38 +282,45 @@ function ScootersTab() {
                     <TableCell onClick={(e) => e.stopPropagation()}>
                       <Checkbox checked={selected.has(u.id)} onCheckedChange={() => toggle(u.id)} aria-label="Select" />
                     </TableCell>
-                    <TableCell className="whitespace-nowrap font-medium">
-                      {m ? `${m.brand} ${m.name}` : '-'}
-                      {u.condition === 'used' && (
-                        <Badge variant="outline" className="ml-2 border-warning/40 text-warning">
-                          Used
-                        </Badge>
-                      )}
+                    <TableCell className="whitespace-nowrap">
+                      <div className="font-semibold">
+                        {m ? `${m.brand} ${m.name}` : '-'}
+                        {u.condition === 'used' && (
+                          <Badge variant="outline" className="ml-2 border-warning/40 text-warning">
+                            Used
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-sm text-muted-foreground">
+                        {u.color} · {u.year}
+                      </div>
                     </TableCell>
-                    <TableCell>{u.color}</TableCell>
-                    <TableCell className="font-mono text-xs">{u.chassisNo}</TableCell>
-                    <TableCell className="font-mono text-xs">{u.motorNo}</TableCell>
-                    <TableCell>{u.year}</TableCell>
-                    <TableCell className="text-right tabular-nums">{rs(derived.unitCost.get(u.id)?.total || 0)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{rs(u.salePrice)}</TableCell>
+                    <TableCell className="whitespace-nowrap font-mono text-[13px]">
+                      <div>{u.chassisNo}</div>
+                      <div className="text-muted-foreground">{u.motorNo}</div>
+                    </TableCell>
+                    {can.seeCost && <TableCell className="text-right tabular-nums text-muted-foreground">{rs(derived.unitCost.get(u.id)?.total || 0)}</TableCell>}
+                    <TableCell className="text-right font-semibold tabular-nums">{rs(u.salePrice)}</TableCell>
                     <TableCell className={cn('text-right tabular-nums', old && 'font-semibold text-warning')}>{u.status === 'in_stock' ? days : '-'}</TableCell>
-                    <TableCell>
-                      <UnitStatusBadge status={unitStatusOf(u, derived)} />
-                    </TableCell>
+                    {status === ANY && (
+                      <TableCell>
+                        <UnitStatusBadge status={unitStatusOf(u, derived)} />
+                      </TableCell>
+                    )}
                     <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex justify-end gap-1">
+                      <div className="flex justify-end gap-1.5">
                         {u.status === 'in_stock' && can.sell && (
                           <>
-                            <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => navigate(`/sale?unit=${u.id}`)} title="Sell">
-                              <ShoppingCart className="h-4 w-4" />
+                            <Button size="sm" className="bg-emerald-600 text-white hover:bg-emerald-500" onClick={() => navigate(`/sale?unit=${u.id}`)}>
+                              <ShoppingCart className="h-4 w-4" /> Sell
                             </Button>
-                            <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => navigate(`/sale?unit=${u.id}&mode=booking`)} title="Book for a customer">
-                              <CalendarPlus className="h-4 w-4" />
+                            <Button size="sm" variant="outline" onClick={() => navigate(`/sale?unit=${u.id}&mode=booking`)} title="Book for a customer">
+                              <CalendarPlus className="h-4 w-4" /> Book
                             </Button>
                           </>
                         )}
                         {can.editUnit && (
-                          <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setEditing(u)} title="Edit">
+                          <Button size="icon" variant="ghost" className="h-9 w-9" onClick={() => setEditing(u)} title="Edit">
                             <Pencil className="h-4 w-4" />
                           </Button>
                         )}
@@ -320,7 +334,9 @@ function ScootersTab() {
           {more}
         </div>
       )}
-      <p className="text-xs text-muted-foreground">{rows.length} scooter(s) shown</p>
+      <p className="text-sm text-muted-foreground">
+        {rows.length} scooter{rows.length === 1 ? '' : 's'} shown
+      </p>
 
       <UnitEditDialog unit={editing} onOpenChange={(o) => !o && setEditing(null)} />
       <QrStickerDialog units={stickers || []} open={!!stickers} onOpenChange={(o) => !o && setStickers(null)} />
@@ -390,7 +406,7 @@ function ModelsTab() {
       </div>
 
       {models.length === 0 ? (
-        <EmptyState icon={<Bike className="h-10 w-10" />} title="No models yet" text="Add each scooter model once with its specs; stock-in then only asks for each scooter's numbers." />
+        <EmptyState icon={<Bike className="h-10 w-10" />} title="No models yet" />
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {models.map((m) => {
@@ -540,15 +556,15 @@ function PartsTab() {
   const { visible, more } = useShowMore(rows);
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <StatTile label="Items" value={parts.length} icon={<Boxes className="h-4 w-4" />} />
-        <StatTile label="Stock value at cost" value={rs(value)} />
-        <StatTile label="Low stock" value={lowCount} tone={lowCount ? 'warn' : undefined} onClick={() => setLowOnly(true)} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile label="Different parts" value={parts.length} icon={<Boxes className="h-4 w-4" />} />
+        {can.seeCost && <StatTile label="Stock value (at cost)" value={rs(value)} />}
+        <StatTile label="Running low" value={lowCount} tone={lowCount ? 'warn' : undefined} onClick={() => setLowOnly(true)} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1 md:max-w-xs">
+        <div className="relative min-w-[240px] flex-1 md:max-w-sm">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input className="pl-9" placeholder="Name, SKU or barcode" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input className="pl-9" placeholder="Search part name, SKU or barcode" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <Select value={category} onValueChange={setCategory}>
           <SelectTrigger className="w-40">
@@ -563,39 +579,35 @@ function PartsTab() {
             ))}
           </SelectContent>
         </Select>
-        <Button variant={lowOnly ? 'default' : 'outline'} size="sm" onClick={() => setLowOnly(!lowOnly)}>
-          Low stock only
+        <Button variant={lowOnly ? 'default' : 'outline'} onClick={() => setLowOnly(!lowOnly)}>
+          Only running low
         </Button>
         {can.editMasterData && (
           <Button
-            size="sm"
             className="ml-auto"
             onClick={() => {
               setEditing(undefined);
               setOpen(true);
             }}
           >
-            <Plus className="mr-1.5 h-4 w-4" /> New part
+            <Plus className="h-4 w-4" /> New part
           </Button>
         )}
       </div>
 
       {rows.length === 0 ? (
-        <EmptyState icon={<Wrench className="h-10 w-10" />} title={parts.length ? 'No parts match' : 'No parts yet'} text="Chargers, batteries, tyres, helmets and accessories are stocked by quantity." />
+        <EmptyState icon={<Wrench className="h-10 w-10" />} title={parts.length ? 'No parts match' : 'No parts yet'} />
       ) : (
         <div className="overflow-x-auto rounded-lg border bg-card">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>SKU</TableHead>
-                <TableHead>Barcode</TableHead>
+                <TableHead>Part</TableHead>
                 <TableHead>Category</TableHead>
                 <TableHead className="text-right">In stock</TableHead>
-                <TableHead className="text-right">Alert at</TableHead>
-                <TableHead className="text-right">Cost</TableHead>
-                <TableHead className="text-right">Price</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                {can.seeCost && <TableHead className="text-right">Cost</TableHead>}
+                <TableHead className="text-right">Sale price</TableHead>
+                <TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -604,22 +616,25 @@ function PartsTab() {
                 const low = qty <= p.minQty;
                 return (
                   <TableRow key={p.id} className={cn(p.isActive === false && 'opacity-60')}>
-                    <TableCell className="font-medium">{p.name}</TableCell>
-                    <TableCell className="font-mono text-xs">{p.sku}</TableCell>
-                    <TableCell className="font-mono text-xs">{p.barcode || '-'}</TableCell>
-                    <TableCell>{p.category}</TableCell>
-                    <TableCell className={cn('text-right font-semibold tabular-nums', low && 'text-destructive')}>
-                      {num(qty, 2)}
-                      {low && <span className="ml-1 text-[11px] font-normal">low</span>}
+                    <TableCell>
+                      <div className="font-semibold">{p.name}</div>
+                      <div className="font-mono text-[13px] text-muted-foreground">
+                        {p.sku}
+                        {p.barcode ? ` · ${p.barcode}` : ''}
+                      </div>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{p.minQty}</TableCell>
-                    <TableCell className="text-right tabular-nums">{rs(p.unitCost)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{rs(p.salePrice)}</TableCell>
+                    <TableCell>{p.category}</TableCell>
+                    <TableCell className={cn('text-right tabular-nums', low && 'text-destructive')}>
+                      <div className="text-base font-bold">{num(qty, 2)}</div>
+                      {low ? <div className="text-sm font-medium">Low (alert at {p.minQty})</div> : <div className="text-sm text-muted-foreground">alert at {p.minQty}</div>}
+                    </TableCell>
+                    {can.seeCost && <TableCell className="text-right tabular-nums text-muted-foreground">{rs(p.unitCost)}</TableCell>}
+                    <TableCell className="text-right font-semibold tabular-nums">{rs(p.salePrice)}</TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
                         {can.adjustStock && (
-                          <Button size="sm" variant="ghost" onClick={() => setAdjusting(p)}>
-                            Adjust
+                          <Button size="sm" variant="outline" onClick={() => setAdjusting(p)}>
+                            Change quantity
                           </Button>
                         )}
                         {can.editMasterData && (

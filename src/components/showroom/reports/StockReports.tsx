@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { ReportTable } from '@/components/reports/ReportTable';
+import { Chips, ReportTable } from '@/components/showroom/reports/ReportTable';
 import { EmptyState, SaleStatusBadge, UnitStatusBadge } from '@/components/showroom/common';
 import { UnitScanInput } from '@/components/showroom/UnitScanInput';
 import { useAuth } from '@/contexts/useAuth';
@@ -19,9 +19,13 @@ import type { ReportColumn } from '@/lib/reportExport';
 import { cn } from '@/lib/utils';
 import { Search } from 'lucide-react';
 
+type StockView = 'model' | 'scooters' | 'parts';
+
+/** What is in the showroom now: scooters by model, every scooter, or parts. */
 export function StockReport({ branch }: { branch: string }) {
   const { data, derived, settings, branches } = useShowroom();
   const navigate = useNavigate();
+  const [view, setView] = useState<StockView>('model');
   const [includeBooked, setIncludeBooked] = useState(true);
   const report = useMemo(
     () => stockReport(data, derived, { branch, agingDays: settings.agingDays, includeBooked, today: derived.today }),
@@ -29,78 +33,100 @@ export function StockReport({ branch }: { branch: string }) {
   );
   const parts = useMemo(() => partsStock(data, derived), [data, derived]);
   const multiBranch = branches.length > 1;
-
-  const modelCols: ReportColumn<StockModelRow>[] = [
-    { header: 'Model', value: (r) => r.model },
-    { header: 'In stock', value: (r) => r.inStock, format: 'number' },
-    { header: 'Booked', value: (r) => r.booked, format: 'number' },
-    { header: 'Colours', value: (r) => r.colors },
-    { header: `Over ${settings.agingDays} days`, value: (r) => r.aged, format: 'number' },
-    { header: 'Oldest (days)', value: (r) => r.oldestDays, format: 'number' },
-    { header: 'Cost value', value: (r) => r.cost, format: 'money' },
-    { header: 'Sale value', value: (r) => r.saleValue, format: 'money' },
-  ];
-  const unitCols: ReportColumn<StockUnitRow>[] = [
-    { header: 'Model', value: (r) => r.model },
-    { header: 'Colour', value: (r) => r.color },
-    { header: 'Chassis no.', value: (r) => r.chassisNo, render: (r) => <span className="font-mono text-xs">{r.chassisNo}</span> },
-    { header: 'Motor no.', value: (r) => r.motorNo, render: (r) => <span className="font-mono text-xs">{r.motorNo}</span> },
-    { header: 'Condition', value: (r) => r.condition },
-    { header: 'Status', value: (r) => (r.status === 'booked' ? 'Booked' : 'In stock'), render: (r) => <UnitStatusBadge status={r.status} /> },
-    ...(multiBranch ? [{ header: 'Branch', value: (r: StockUnitRow) => r.branch }] : []),
-    { header: 'Supplier', value: (r) => r.supplier },
-    { header: 'Stock-in date', value: (r) => r.stockInDate, format: 'date' },
-    {
-      header: 'Days in stock',
-      value: (r) => r.days,
-      format: 'number',
-      render: (r) => <span className={cn('tabular-nums', r.aged && 'font-semibold text-warning')}>{r.days}{r.aged ? ' (aged)' : ''}</span>,
-    },
-    { header: 'Cost', value: (r) => r.cost, format: 'money' },
-    { header: 'Sale price', value: (r) => r.salePrice, format: 'money' },
-  ];
-  const partCols: ReportColumn<PartStockRow>[] = [
-    { header: 'Part', value: (r) => r.name },
-    { header: 'SKU', value: (r) => r.sku },
-    { header: 'Category', value: (r) => r.category },
-    { header: 'Qty', value: (r) => r.qty, format: 'number' },
-    { header: 'Min qty', value: (r) => r.minQty, format: 'number' },
-    { header: 'Stock level', value: (r) => (r.low ? 'Low' : 'OK'), render: (r) => (r.low ? <Badge variant="outline" className="border-warning/40 text-warning">Low: reorder</Badge> : <span className="text-muted-foreground">OK</span>) },
-    { header: 'Cost value', value: (r) => r.costValue, format: 'money' },
-    { header: 'Sale value', value: (r) => r.saleValue, format: 'money' },
-  ];
-
+  const asOf = `As of ${fmtDate(derived.today)}`;
   const t = report.totals;
-  return (
-    <div className="space-y-4">
-      <ReportTable
-        title="Scooters in stock by model"
-        subtitle={`As of ${fmtDate(derived.today)}`}
-        columns={modelCols}
-        rows={report.byModel}
-        rowKey={(r) => r.modelId}
-        fileName="stock-by-model"
-        emptyText="No scooters in stock"
-        showSummary
-        summary={[
-          ['In stock', num(t.inStock)],
-          ['Booked (held)', num(t.booked)],
-          [`Over ${settings.agingDays} days`, num(t.aged)],
-          ['Cost value', rs(t.cost)],
-          ['Sale value', rs(t.saleValue)],
+
+  const toolbar = (
+    <>
+      <Chips
+        label="Show"
+        value={view}
+        onChange={setView}
+        options={[
+          { value: 'model', label: 'By model' },
+          { value: 'scooters', label: 'Every scooter' },
+          { value: 'parts', label: 'Parts' },
         ]}
-        footer={['Total', report.byModel.reduce((s, r) => s + r.inStock, 0), report.byModel.reduce((s, r) => s + r.booked, 0), '', t.aged, '', t.cost, t.saleValue]}
-        toolbar={
-          <div className="flex items-center gap-2">
-            <Switch id="incl-booked" checked={includeBooked} onCheckedChange={setIncludeBooked} />
-            <Label htmlFor="incl-booked" className="text-sm">Include booked</Label>
-          </div>
-        }
       />
+      {view !== 'parts' && (
+        <div className="flex items-center gap-2 pl-1">
+          <Switch id="incl-booked" checked={includeBooked} onCheckedChange={setIncludeBooked} />
+          <Label htmlFor="incl-booked" className="text-sm">
+            Count booked scooters
+          </Label>
+        </div>
+      )}
+    </>
+  );
+
+  if (view === 'parts') {
+    const partCols: ReportColumn<PartStockRow>[] = [
+      { header: 'Part', value: (r) => r.name },
+      { header: 'Qty', value: (r) => r.qty, format: 'number' },
+      {
+        header: 'Stock level',
+        value: (r) => (r.low ? 'Low' : 'OK'),
+        render: (r) => (r.low ? <Badge variant="outline" className="border-warning/40 text-warning">Low: order more</Badge> : <span className="text-muted-foreground">OK</span>),
+      },
+      { header: 'Sale value', value: (r) => r.saleValue, format: 'money', total: parts.reduce((s, p) => s + p.saleValue, 0) },
+      { header: 'Code', value: (r) => r.sku, extra: true },
+      { header: 'Category', value: (r) => r.category, extra: true },
+      { header: 'Minimum qty', value: (r) => r.minQty, format: 'number', extra: true },
+      { header: 'Cost value', value: (r) => r.costValue, format: 'money', total: parts.reduce((s, p) => s + p.costValue, 0), extra: true },
+    ];
+    return (
       <ReportTable
-        title="Scooter list"
-        description="Every scooter in the showroom with its numbers and days in stock. Click a row for its history."
-        subtitle={`As of ${fmtDate(derived.today)}`}
+        title="Parts and accessories"
+        subtitle={asOf}
+        columns={partCols}
+        rows={parts}
+        rowKey={(r) => r.partId}
+        fileName="stock-parts"
+        emptyText="No parts added yet"
+        toolbar={toolbar}
+        summary={[
+          ['Items', num(parts.length)],
+          ['Low stock', num(parts.filter((p) => p.low).length)],
+          ['Sale value', rs(parts.reduce((s, p) => s + p.saleValue, 0))],
+          ['Cost value', rs(parts.reduce((s, p) => s + p.costValue, 0))],
+        ]}
+        rowClassName={(r) => (r.low ? 'bg-warning/5' : undefined)}
+      />
+    );
+  }
+
+  const summary: [string, string][] = [
+    ['In stock', num(t.inStock)],
+    ['Booked for customers', num(t.booked)],
+    [`Over ${settings.agingDays} days old`, num(t.aged)],
+    ['Sale value', rs(t.saleValue)],
+    ['Cost value', rs(t.cost)],
+  ];
+
+  if (view === 'scooters') {
+    const unitCols: ReportColumn<StockUnitRow>[] = [
+      { header: 'Scooter', value: (r) => r.model },
+      { header: 'Colour', value: (r) => r.color },
+      { header: 'Chassis no.', value: (r) => r.chassisNo, render: (r) => <span className="font-mono text-xs">{r.chassisNo}</span> },
+      {
+        header: 'Days in stock',
+        value: (r) => r.days,
+        format: 'number',
+        render: (r) => <span className={cn('tabular-nums', r.aged && 'font-semibold text-warning')}>{r.days}{r.aged ? ' (old)' : ''}</span>,
+      },
+      { header: 'Sale price', value: (r) => r.salePrice, format: 'money', total: report.rows.reduce((s, r) => s + r.salePrice, 0) },
+      { header: 'Status', value: (r) => (r.status === 'booked' ? 'Booked' : 'In stock'), render: (r) => <UnitStatusBadge status={r.status} /> },
+      { header: 'Motor no.', value: (r) => r.motorNo, render: (r) => <span className="font-mono text-xs">{r.motorNo}</span>, extra: true },
+      { header: 'Condition', value: (r) => r.condition, extra: true },
+      ...(multiBranch ? [{ header: 'Branch', value: (r: StockUnitRow) => r.branch, extra: true }] : []),
+      { header: 'Supplier', value: (r) => r.supplier, extra: true },
+      { header: 'Came in on', value: (r) => r.stockInDate, format: 'date', extra: true },
+      { header: 'Cost', value: (r) => r.cost, format: 'money', total: report.rows.reduce((s, r) => s + r.cost, 0), extra: true },
+    ];
+    return (
+      <ReportTable
+        title="Every scooter"
+        subtitle={asOf}
         columns={unitCols}
         rows={report.rows}
         rowKey={(r) => r.unitId}
@@ -108,25 +134,34 @@ export function StockReport({ branch }: { branch: string }) {
         emptyText="No scooters in stock"
         onRowClick={(r) => navigate(`/stock/units/${r.unitId}`)}
         rowClassName={(r) => (r.aged ? 'bg-warning/5' : undefined)}
+        toolbar={toolbar}
+        summary={summary}
       />
-      <ReportTable
-        title="Parts and accessories"
-        subtitle={`As of ${fmtDate(derived.today)}`}
-        columns={partCols}
-        rows={parts}
-        rowKey={(r) => r.partId}
-        fileName="stock-parts"
-        emptyText="No parts added yet"
-        showSummary
-        summary={[
-          ['Items', num(parts.length)],
-          ['Low stock', num(parts.filter((p) => p.low).length)],
-          ['Cost value', rs(parts.reduce((s, p) => s + p.costValue, 0))],
-          ['Sale value', rs(parts.reduce((s, p) => s + p.saleValue, 0))],
-        ]}
-        rowClassName={(r) => (r.low ? 'bg-warning/5' : undefined)}
-      />
-    </div>
+    );
+  }
+
+  const modelCols: ReportColumn<StockModelRow>[] = [
+    { header: 'Model', value: (r) => r.model },
+    { header: 'In stock', value: (r) => r.inStock, format: 'number', total: report.byModel.reduce((s, r) => s + r.inStock, 0) },
+    { header: 'Booked', value: (r) => r.booked, format: 'number', total: report.byModel.reduce((s, r) => s + r.booked, 0) },
+    { header: 'Colours', value: (r) => r.colors },
+    { header: 'Sale value', value: (r) => r.saleValue, format: 'money', total: t.saleValue },
+    { header: `Over ${settings.agingDays} days`, value: (r) => r.aged, format: 'number', total: t.aged, extra: true },
+    { header: 'Oldest (days)', value: (r) => r.oldestDays, format: 'number', extra: true },
+    { header: 'Cost value', value: (r) => r.cost, format: 'money', total: t.cost, extra: true },
+  ];
+  return (
+    <ReportTable
+      title="By model"
+      subtitle={asOf}
+      columns={modelCols}
+      rows={report.byModel}
+      rowKey={(r) => r.modelId}
+      fileName="stock-by-model"
+      emptyText="No scooters in stock"
+      toolbar={toolbar}
+      summary={summary}
+    />
   );
 }
 
@@ -163,7 +198,7 @@ export function UnitHistoryReport() {
         </CardContent>
       </Card>
       {!h ? (
-        <EmptyState icon={<Search className="h-8 w-8" />} title="Find a scooter" text="Type or scan its chassis or motor number to see its full history." />
+        <EmptyState icon={<Search className="h-8 w-8" />} title="Find a scooter" text="Scan or type its chassis or motor number." />
       ) : (
         <>
           <Card>
@@ -270,7 +305,7 @@ export function UnitHistoryReport() {
             </CardContent>
           </Card>
 
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Payments on the current sale</CardTitle>

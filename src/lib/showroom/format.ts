@@ -241,3 +241,33 @@ export function fmtMonth(key: string): string {
   const d = parseDay(`${key}-01`);
   return isValid(d) ? format(d, 'MMM yyyy') : key;
 }
+
+const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+const under100 = (n: number) => (n < 20 ? ONES[n] : `${TENS[Math.floor(n / 10)]}${n % 10 ? ` ${ONES[n % 10]}` : ''}`);
+
+/** A whole number in words, counted the Pakistani way: 1,50,000 -> One Lakh Fifty Thousand. */
+function wholeInWords(n: number): string {
+  if (n === 0) return 'Zero';
+  const parts: string[] = [];
+  const crore = Math.floor(n / 10000000);
+  const lakh = Math.floor(n / 100000) % 100;
+  const thousand = Math.floor(n / 1000) % 100;
+  const hundred = Math.floor(n / 100) % 10;
+  const rest = n % 100;
+  if (crore) parts.push(`${wholeInWords(crore)} Crore`);
+  if (lakh) parts.push(`${under100(lakh)} Lakh`);
+  if (thousand) parts.push(`${under100(thousand)} Thousand`);
+  if (hundred) parts.push(`${ONES[hundred]} Hundred`);
+  if (rest) parts.push(under100(rest));
+  return parts.join(' ');
+}
+
+/** Rs 150,000.50 -> "Rupees One Lakh Fifty Thousand and Fifty Paisa Only" (for printed invoices and receipts). */
+export function amountInWords(amount: number | undefined | null): string {
+  const total = Math.round(Math.abs(Number(amount) || 0) * 100);
+  const rupees = Math.floor(total / 100);
+  const paisa = total % 100;
+  return `Rupees ${wholeInWords(rupees)}${paisa ? ` and ${under100(paisa)} Paisa` : ''} Only`;
+}

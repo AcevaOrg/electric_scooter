@@ -118,7 +118,7 @@ export default function SupplierDetail() {
           </Button>
           <Button variant="outline" asChild>
             <Link to={`/purchases/new?supplier=${id}`}>
-              <PackagePlus className="mr-1.5 h-4 w-4" /> New stock-in
+              <PackagePlus className="h-4 w-4" /> Add stock
             </Link>
           </Button>
           {balance < -0.5 && (
@@ -226,7 +226,7 @@ export default function SupplierDetail() {
 
         <TabsContent value="returns">
           {returns.length === 0 ? (
-            <EmptyState title="No purchase returns" text="Scooters sent back to this supplier (from Purchases) are listed here." />
+            <EmptyState title="No purchase returns" />
           ) : (
             <div className="overflow-x-auto rounded-lg border bg-card">
               <Table>

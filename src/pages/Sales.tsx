@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CalendarClock, Plus, ReceiptText, Search, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -35,10 +35,16 @@ export default function Sales() {
   const { data, derived, branchId } = useShowroom();
   const { can } = useAuth();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('all');
+  const [params] = useSearchParams();
+  // The home screen links straight to a list, e.g. ?tab=booked for bookings waiting for delivery.
+  const [tab, setTab] = useState<Tab>(() => {
+    const t = params.get('tab');
+    return t === 'booked' || t === 'due' || t === 'paid' || t === 'closed' ? t : 'all';
+  });
   const [q, setQ] = useState('');
-  const [preset, setPreset] = useState<Preset>('month');
-  const [range, setRange] = useState(() => presetRange('month'));
+  // Bookings and money due are open items: list them all, not only this month's.
+  const [preset, setPreset] = useState<Preset>(() => (params.get('tab') === 'booked' || params.get('tab') === 'due' ? 'all' : 'month'));
+  const [range, setRange] = useState(() => presetRange(params.get('tab') === 'booked' || params.get('tab') === 'due' ? 'all' : 'month'));
   const [branch, setBranch] = useState(ALL_BRANCHES);
   const [salesperson, setSalesperson] = useState('all');
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -116,6 +122,8 @@ export default function Sales() {
     return { count: delivered.length, value, received, outstanding, bookings: bookings.length, bookingValue: bookings.reduce((t, s) => t + s.total, 0) };
   }, [base, derived, sales, effectiveBranch, salesperson, range.from, range.to]);
 
+  const periodLabel = preset === 'today' ? 'today' : preset === '7d' ? 'last 7 days' : preset === 'month' ? 'this month' : preset === 'all' ? 'all time' : 'chosen dates';
+
   const setPresetRange = (p: Preset) => {
     setPreset(p);
     if (p !== 'custom') setRange(presetRange(p));
@@ -131,12 +139,12 @@ export default function Sales() {
             <>
               <Button variant="outline" asChild>
                 <Link to="/sale?mode=booking">
-                  <CalendarClock className="mr-1.5 h-4 w-4" /> New booking
+                  <CalendarClock className="h-4 w-4" /> New booking
                 </Link>
               </Button>
-              <Button asChild>
+              <Button asChild className="bg-emerald-600 text-white hover:bg-emerald-500">
                 <Link to="/sale">
-                  <Plus className="mr-1.5 h-4 w-4" /> New sale
+                  <Plus className="h-4 w-4" /> New sale
                 </Link>
               </Button>
             </>
@@ -145,19 +153,19 @@ export default function Sales() {
       />
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Sales in period" value={summary.count} hint={rs(summary.value)} icon={<ReceiptText className="h-4 w-4" />} />
-        <StatTile label="Received in period" value={rs(summary.received)} tone="good" icon={<Wallet className="h-4 w-4" />} />
-        <StatTile label="Outstanding balance" value={rs(summary.outstanding)} tone={summary.outstanding > 0 ? 'bad' : undefined} onClick={() => setTab('due')} />
-        <StatTile label="Open bookings" value={summary.bookings} hint={rs(summary.bookingValue)} tone="warn" onClick={() => setTab('booked')} />
+        <StatTile label={`Sales ${periodLabel}`} value={rs(summary.value)} hint={`${summary.count} sale${summary.count === 1 ? '' : 's'}`} icon={<ReceiptText className="h-4 w-4" />} />
+        <StatTile label={`Money received ${periodLabel}`} value={rs(summary.received)} tone="good" icon={<Wallet className="h-4 w-4" />} />
+        <StatTile label="Customers still owe" value={rs(summary.outstanding)} tone={summary.outstanding > 0 ? 'bad' : undefined} onClick={() => setTab('due')} />
+        <StatTile label="Bookings waiting" value={summary.bookings} hint={rs(summary.bookingValue)} tone="warn" onClick={() => setTab('booked')} />
       </div>
 
       <div className="mb-3 flex flex-wrap items-end gap-2">
         <div className="relative min-w-[220px] flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sale no., customer, phone, CNIC, chassis or motor no." className="pl-9" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search customer, phone, sale no. or chassis no." className="pl-9" />
         </div>
         <Select value={preset} onValueChange={(v) => setPresetRange(v as Preset)}>
-          <SelectTrigger className="w-36">
+          <SelectTrigger className="w-40">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -165,9 +173,11 @@ export default function Sales() {
             <SelectItem value="7d">Last 7 days</SelectItem>
             <SelectItem value="month">This month</SelectItem>
             <SelectItem value="all">All time</SelectItem>
-            <SelectItem value="custom">Custom</SelectItem>
+            <SelectItem value="custom">Choose dates...</SelectItem>
           </SelectContent>
         </Select>
+        {preset === 'custom' && (
+        <>
         <Input
           type="date"
           className="w-40"
@@ -186,6 +196,8 @@ export default function Sales() {
             setRange((r) => ({ ...r, to: e.target.value }));
           }}
         />
+        </>
+        )}
         <BranchSelect value={effectiveBranch} onChange={setBranch} />
         {salespeople.length > 1 && (
           <Select value={salesperson} onValueChange={setSalesperson}>
@@ -208,9 +220,9 @@ export default function Sales() {
         <TabsList className="flex h-auto flex-wrap">
           <TabsTrigger value="all">All</TabsTrigger>
           <TabsTrigger value="booked">Bookings</TabsTrigger>
-          <TabsTrigger value="due">Balance due</TabsTrigger>
-          <TabsTrigger value="paid">Paid</TabsTrigger>
-          <TabsTrigger value="closed">Returned & cancelled</TabsTrigger>
+          <TabsTrigger value="due">Money due</TabsTrigger>
+          <TabsTrigger value="paid">Fully paid</TabsTrigger>
+          <TabsTrigger value="closed">Returned / cancelled</TabsTrigger>
         </TabsList>
       </Tabs>
 
@@ -218,7 +230,7 @@ export default function Sales() {
         <EmptyState
           icon={<ReceiptText className="h-8 w-8" />}
           title="No sales here"
-          text={range.from ? 'Try another date range or tab.' : 'Sales and bookings you make appear here.'}
+          text={range.from ? 'Try another period (for example All time) or another tab.' : 'Sales and bookings you make appear here.'}
           action={
             can.sell && (
               <Button asChild>
@@ -233,14 +245,12 @@ export default function Sales() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Sale</TableHead>
-                  <TableHead>Date</TableHead>
                   <TableHead>Customer</TableHead>
                   <TableHead>Scooter</TableHead>
-                  <TableHead>Mode</TableHead>
+                  <TableHead>Date</TableHead>
+                  <TableHead>Payment</TableHead>
                   <TableHead className="text-right">Total</TableHead>
-                  <TableHead className="text-right">Paid</TableHead>
-                  <TableHead className="text-right">Balance</TableHead>
+                  <TableHead className="text-right">Still to pay</TableHead>
                   <TableHead>Status</TableHead>
                 </TableRow>
               </TableHeader>
@@ -253,11 +263,9 @@ export default function Sales() {
                   const m = derived.modelById.get(u?.modelId || unitLine?.modelId || s.bookingModelId || '');
                   return (
                     <TableRow key={s.id} className="cursor-pointer" onClick={() => navigate(`/sales/${s.id}`)}>
-                      <TableCell className="font-mono text-xs font-medium">{s.number}</TableCell>
-                      <TableCell className="whitespace-nowrap">{fmtDate(saleDay(s))}</TableCell>
                       <TableCell>
-                        <div className="font-medium">{c?.name || '-'}</div>
-                        {c?.phone && <div className="text-xs text-muted-foreground">{c.phone}</div>}
+                        <div className="font-semibold">{c?.name || '-'}</div>
+                        {c?.phone && <div className="text-sm text-muted-foreground">{c.phone}</div>}
                       </TableCell>
                       <TableCell>
                         {m ? (
@@ -265,17 +273,20 @@ export default function Sales() {
                             <div>
                               {m.brand} {m.name}
                             </div>
-                            <div className="font-mono text-xs text-muted-foreground">{u ? u.chassisNo : 'Not yet assigned'}</div>
+                            <div className="font-mono text-[13px] text-muted-foreground">{u ? u.chassisNo : 'Not yet assigned'}</div>
                           </>
                         ) : (
                           <span className="text-muted-foreground">Parts only</span>
                         )}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs">{PAYMENT_MODE_LABEL[s.paymentMode]}</TableCell>
-                      <TableCell className="text-right tabular-nums">{rs(s.total)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{rs(fin?.paid || 0)}</TableCell>
-                      <TableCell className="text-right font-medium tabular-nums">
-                        {fin && fin.balance > 0 ? <span className="text-destructive">{rs(fin.balance)}</span> : '-'}
+                      <TableCell className="whitespace-nowrap">
+                        <div>{fmtDate(saleDay(s))}</div>
+                        <div className="font-mono text-[13px] text-muted-foreground">{s.number}</div>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">{PAYMENT_MODE_LABEL[s.paymentMode]}</TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums">{rs(s.total)}</TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums">
+                        {fin && fin.balance > 0 ? <span className="text-destructive">{rs(fin.balance)}</span> : <span className="text-muted-foreground">-</span>}
                       </TableCell>
                       <TableCell>
                         <SaleStatusBadge status={fin?.status || s.status} />

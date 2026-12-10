@@ -12,6 +12,10 @@ export interface ReportColumn<T> {
   format?: CellFormat;
   /** Custom on-screen cell (badges etc.). CSV and print still use `value`. */
   render?: (row: T) => ReactNode;
+  /** Report tables: a detail column, shown only after "More columns" (Excel always has it). */
+  extra?: boolean;
+  /** Report tables: the figure in the totals row under this column. */
+  total?: string | number;
 }
 
 export function formatMoney(amount: number): string {

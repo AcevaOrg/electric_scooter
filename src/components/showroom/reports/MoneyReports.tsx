@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { ReportTable } from '@/components/reports/ReportTable';
+import { Chips, ReportTable } from '@/components/showroom/reports/ReportTable';
 import { useShowroom } from '@/contexts/useShowroom';
 import { PAYMENT_METHOD_LABEL } from '@/lib/showroom/derive';
 import { fmtDate, fmtMonth, num, rs } from '@/lib/showroom/format';
@@ -36,7 +35,7 @@ interface Props {
 const ALL = '__all__';
 
 // ------------------------------------------------------------------
-// Purchase register
+// Purchases
 // ------------------------------------------------------------------
 
 export function PurchaseRegisterReport({ range, branch, period }: Props) {
@@ -58,41 +57,40 @@ export function PurchaseRegisterReport({ range, branch, period }: Props) {
   const models = data.models.filter((m) => !m.isDeleted).sort((a, b) => `${a.brand} ${a.name}`.localeCompare(`${b.brand} ${b.name}`));
 
   const cols: ReportColumn<PurchaseRegisterRow>[] = [
-    { header: 'Invoice', value: (r) => r.number },
     { header: 'Date', value: (r) => r.day, format: 'date' },
     { header: 'Supplier', value: (r) => r.supplier },
-    { header: 'Supplier inv.', value: (r) => r.supplierInvoiceNo },
     { header: 'Item', value: (r) => r.item },
-    { header: 'Type', value: (r) => r.kind },
-    { header: 'Qty', value: (r) => r.qty, format: 'number' },
-    { header: 'Unit cost', value: (r) => r.unitCost, format: 'money' },
-    { header: 'Amount', value: (r) => r.amount, format: 'money' },
-    { header: 'Extra costs', value: (r) => r.extra, format: 'money' },
-    { header: 'Chassis numbers', value: (r) => r.chassisNos, render: (r) => <span className="font-mono text-xs">{r.chassisNos}</span> },
-    { header: 'Status', value: (r) => r.status },
+    { header: 'Qty', value: (r) => r.qty, format: 'number', total: reg.rows.filter((r) => r.status === 'Posted').reduce((t, r) => t + r.qty, 0) },
+    { header: 'Amount', value: (r) => r.amount, format: 'money', total: reg.total },
+    { header: 'Invoice', value: (r) => r.number, extra: true },
+    { header: 'Supplier bill no.', value: (r) => r.supplierInvoiceNo, extra: true },
+    { header: 'Type', value: (r) => r.kind, extra: true },
+    { header: 'Price each', value: (r) => r.unitCost, format: 'money', extra: true },
+    { header: 'Freight / extra', value: (r) => r.extra, format: 'money', total: reg.extra, extra: true },
+    { header: 'Chassis numbers', value: (r) => r.chassisNos, render: (r) => <span className="font-mono text-xs">{r.chassisNos}</span>, extra: true },
+    { header: 'Status', value: (r) => r.status, extra: true },
   ];
   return (
     <ReportTable
-      title="Purchase register"
+      title="Stock bought"
       subtitle={period}
       columns={cols}
       rows={reg.rows}
       rowKey={(r) => r.key}
-      fileName="purchase-register"
+      fileName="purchases"
+      emptyText="Nothing bought in this period"
       onRowClick={(r) => navigate(`/purchases/${r.invoiceId}`)}
       rowClassName={(r) => (r.status === 'Cancelled' ? 'text-muted-foreground line-through' : undefined)}
-      showSummary
       summary={[
-        ['Invoices', num(reg.invoices)],
+        ['Bought for', rs(reg.total)],
         ['Scooters bought', num(reg.scooters)],
-        ['Goods total', rs(reg.total)],
-        ['Extra costs', rs(reg.extra)],
+        ['Supplier bills', num(reg.invoices)],
+        ...(reg.extra > 0 ? ([['Freight / extra', rs(reg.extra)]] as [string, string][]) : []),
       ]}
-      footer={['Total', '', '', '', '', '', reg.rows.filter((r) => r.status === 'Posted').reduce((t, r) => t + r.qty, 0), '', reg.total, reg.extra, '', '']}
       toolbar={
         <>
           <Select value={supplierId} onValueChange={setSupplierId}>
-            <SelectTrigger className="w-44">
+            <SelectTrigger className="w-48">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -105,7 +103,7 @@ export function PurchaseRegisterReport({ range, branch, period }: Props) {
             </SelectContent>
           </Select>
           <Select value={modelId} onValueChange={setModelId}>
-            <SelectTrigger className="w-44">
+            <SelectTrigger className="w-48">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -129,59 +127,82 @@ export function PurchaseRegisterReport({ range, branch, period }: Props) {
 
 export function ExpenseReportView({ range, branch, period }: Props) {
   const { data, derived } = useShowroom();
+  const [view, setView] = useState<'category' | 'list'>('category');
   const rep = useMemo(() => expenseReport(data, derived, { range, branch }), [data, derived, range, branch]);
+  const summary: [string, string][] = [
+    ['Total spent', rs(rep.total)],
+    ['Showroom running costs', rs(rep.total - rep.linkedTotal)],
+    ...(rep.linkedTotal > 0 ? ([['Spent on scooters', rs(rep.linkedTotal)]] as [string, string][]) : []),
+    ['Entries', num(rep.rows.length)],
+  ];
+  const toolbar = (
+    <Chips
+      label="Show"
+      value={view}
+      onChange={setView}
+      options={[
+        { value: 'category', label: 'By category' },
+        { value: 'list', label: 'Every expense' },
+      ]}
+    />
+  );
 
-  const pivotCols: ReportColumn<ExpensePivotRow>[] = [
-    { header: 'Category', value: (r) => r.category },
-    ...rep.months.map((m) => ({ header: fmtMonth(m), value: (r: ExpensePivotRow) => r.byMonth[m] || null, format: 'money' as const })),
-    { header: 'Total', value: (r) => r.total, format: 'money' },
-    { header: 'Of which on scooters', value: (r) => r.linked || null, format: 'money' },
-  ];
-  const listCols: ReportColumn<ExpenseRow>[] = [
-    { header: 'No.', value: (r) => r.number },
-    { header: 'Date', value: (r) => r.day, format: 'date' },
-    { header: 'Category', value: (r) => r.category },
-    { header: 'Amount', value: (r) => r.amount, format: 'money' },
-    { header: 'Paid from', value: (r) => r.account },
-    { header: 'Method', value: (r) => PAYMENT_METHOD_LABEL[r.method as PaymentMethod] || r.method },
-    { header: 'Scooter', value: (r) => r.scooter, render: (r) => <span className="font-mono text-xs">{r.scooter}</span> },
-    { header: 'Note', value: (r) => r.note },
-    { header: 'Entered by', value: (r) => r.user },
-  ];
-  return (
-    <div className="space-y-4">
+  if (view === 'list') {
+    const listCols: ReportColumn<ExpenseRow>[] = [
+      { header: 'Date', value: (r) => r.day, format: 'date' },
+      { header: 'Category', value: (r) => r.category },
+      { header: 'Amount', value: (r) => r.amount, format: 'money', total: rep.total },
+      { header: 'Paid from', value: (r) => r.account },
+      { header: 'Note', value: (r) => r.note },
+      { header: 'No.', value: (r) => r.number, extra: true },
+      { header: 'Method', value: (r) => PAYMENT_METHOD_LABEL[r.method as PaymentMethod] || r.method, extra: true },
+      { header: 'Scooter', value: (r) => r.scooter, render: (r) => <span className="font-mono text-xs">{r.scooter}</span>, extra: true },
+      { header: 'Entered by', value: (r) => r.user, extra: true },
+    ];
+    return (
       <ReportTable
-        title="Expenses by category and month"
-        description="Expenses linked to a scooter are part of that scooter's cost (shown in profit per scooter), not operating expenses."
-        subtitle={period}
-        columns={pivotCols}
-        rows={rep.pivot}
-        rowKey={(r) => r.category}
-        fileName="expenses-by-category"
-        showSummary
-        summary={[
-          ['Total expenses', rs(rep.total)],
-          ['Operating', rs(rep.total - rep.linkedTotal)],
-          ['On scooters', rs(rep.linkedTotal)],
-          ['Entries', num(rep.rows.length)],
-        ]}
-        footer={['Total', ...rep.months.map((m) => rep.pivot.reduce((t, r) => t + (r.byMonth[m] || 0), 0)), rep.total, rep.linkedTotal]}
-      />
-      <ReportTable
-        title="Expense list"
+        title="Every expense"
         subtitle={period}
         columns={listCols}
         rows={rep.rows}
         rowKey={(r) => r.id}
-        fileName="expense-list"
-        footer={['Total', '', '', rep.total, '', '', '', '', '']}
+        fileName="expenses"
+        emptyText="No expenses in this period"
+        toolbar={toolbar}
+        summary={summary}
       />
-    </div>
+    );
+  }
+
+  const pivotCols: ReportColumn<ExpensePivotRow>[] = [
+    { header: 'Category', value: (r) => r.category },
+    { header: 'Total', value: (r) => r.total, format: 'money', total: rep.total },
+    { header: 'Spent on scooters', value: (r) => r.linked || null, format: 'money', total: rep.linkedTotal, extra: true },
+    ...rep.months.map((m) => ({
+      header: fmtMonth(m),
+      value: (r: ExpensePivotRow) => r.byMonth[m] || null,
+      format: 'money' as const,
+      total: rep.pivot.reduce((t, r) => t + (r.byMonth[m] || 0), 0),
+      extra: true,
+    })),
+  ];
+  return (
+    <ReportTable
+      title="By category"
+      subtitle={period}
+      columns={pivotCols}
+      rows={rep.pivot}
+      rowKey={(r) => r.category}
+      fileName="expenses-by-category"
+      emptyText="No expenses in this period"
+      toolbar={toolbar}
+      summary={summary}
+    />
   );
 }
 
 // ------------------------------------------------------------------
-// Cash book / day book
+// Money in and out (cash book)
 // ------------------------------------------------------------------
 
 export function CashBookReport({ range, branch, period }: Props) {
@@ -194,7 +215,7 @@ export function CashBookReport({ range, branch, period }: Props) {
   const toolbar = (
     <>
       <Select value={accountId} onValueChange={setAccountId}>
-        <SelectTrigger className="w-44">
+        <SelectTrigger className="w-48">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -206,65 +227,74 @@ export function CashBookReport({ range, branch, period }: Props) {
           ))}
         </SelectContent>
       </Select>
-      <ToggleGroup type="single" value={view} onValueChange={(v) => v && setView(v as 'entries' | 'days')} size="sm" variant="outline">
-        <ToggleGroupItem value="entries">Every entry</ToggleGroupItem>
-        <ToggleGroupItem value="days">Day totals</ToggleGroupItem>
-      </ToggleGroup>
+      <Chips
+        label="Show"
+        value={view}
+        onChange={setView}
+        options={[
+          { value: 'entries', label: 'Every entry' },
+          { value: 'days', label: 'Day totals' },
+        ]}
+      />
     </>
   );
   const summary: [string, string][] = [
-    ['Opening balance', rs(cb.opening)],
-    ['Money in', rs(cb.totalIn)],
-    ['Money out', rs(cb.totalOut)],
-    ['Closing balance', rs(cb.closing)],
+    ['Money at start', rs(cb.opening)],
+    ['Came in', rs(cb.totalIn)],
+    ['Went out', rs(cb.totalOut)],
+    ['Money at end', rs(cb.closing)],
   ];
 
   if (view === 'days') {
     const cols: ReportColumn<CashDayRow>[] = [
       { header: 'Day', value: (r) => r.day, format: 'date' },
-      { header: 'Opening', value: (r) => r.opening, format: 'money' },
-      { header: 'In', value: (r) => r.inAmt, format: 'money' },
-      { header: 'Out', value: (r) => r.outAmt, format: 'money' },
-      { header: 'Closing', value: (r) => r.closing, format: 'money' },
-      { header: 'Entries', value: (r) => r.entries, format: 'number' },
+      { header: 'Came in', value: (r) => r.inAmt, format: 'money', total: cb.totalIn },
+      { header: 'Went out', value: (r) => r.outAmt, format: 'money', total: cb.totalOut },
+      { header: 'Money at end of day', value: (r) => r.closing, format: 'money', total: cb.closing },
+      { header: 'Money at start of day', value: (r) => r.opening, format: 'money', total: cb.opening, extra: true },
+      { header: 'Entries', value: (r) => r.entries, format: 'number', total: cb.rows.length, extra: true },
     ];
     return (
       <ReportTable
-        title={`Day book: ${accountName}`}
+        title={`Day totals: ${accountName}`}
         subtitle={period}
         columns={cols}
         rows={cb.days}
         rowKey={(r) => r.day}
-        fileName="day-book"
+        fileName="money-by-day"
+        emptyText="No money came in or went out in this period"
         toolbar={toolbar}
-        showSummary
         summary={summary}
-        footer={['Total', cb.opening, cb.totalIn, cb.totalOut, cb.closing, cb.rows.length]}
       />
     );
   }
+
   const cols: ReportColumn<CashBookRow>[] = [
     { header: 'Date', value: (r) => r.date, format: 'date' },
-    { header: 'Ref', value: (r) => r.ref },
-    ...(accountId === 'all' ? [{ header: 'Account', value: (r: CashBookRow) => r.account }] : []),
-    { header: 'Description', value: (r) => r.description },
-    { header: 'In', value: (r) => r.inAmt || null, format: 'money' },
-    { header: 'Out', value: (r) => r.outAmt || null, format: 'money' },
-    { header: 'Balance', value: (r) => r.balance, format: 'money' },
+    { header: 'Details', value: (r) => r.description },
+    {
+      header: 'Came in',
+      value: (r) => r.inAmt || null,
+      format: 'money',
+      total: cb.totalIn,
+      render: (r) => (r.inAmt ? <span className="text-success">{rs(r.inAmt)}</span> : null),
+    },
+    { header: 'Went out', value: (r) => r.outAmt || null, format: 'money', total: cb.totalOut },
+    { header: 'Balance', value: (r) => r.balance, format: 'money', total: cb.closing },
+    { header: 'Ref', value: (r) => r.ref, extra: true },
+    ...(accountId === 'all' ? [{ header: 'Account', value: (r: CashBookRow) => r.account, extra: true }] : []),
   ];
   return (
     <ReportTable
-      title={`Cash book: ${accountName}`}
-      description="Every rupee in and out, with the balance after each entry. Opening balance is everything before the period."
+      title={`Every entry: ${accountName}`}
       subtitle={period}
       columns={cols}
       rows={cb.rows}
       rowKey={(r) => r.id}
-      fileName="cash-book"
+      fileName="money-in-and-out"
+      emptyText="No money came in or went out in this period"
       toolbar={toolbar}
-      showSummary
       summary={summary}
-      footer={[...(accountId === 'all' ? ['Total', '', '', ''] : ['Total', '', '']), cb.totalIn, cb.totalOut, cb.closing]}
     />
   );
 }
@@ -283,79 +313,79 @@ interface PnlLine {
 export function PnlReport({ range, branch, period }: Props) {
   const { data, derived } = useShowroom();
   const pnl = useMemo(() => profitAndLoss(data, derived, { range, branch }), [data, derived, range, branch]);
-  const lines: PnlLine[] = [
-    { key: 'h-rev', label: 'Revenue', kind: 'head' },
-    { key: 'scooterSales', label: 'Scooter sales (after discounts)', kind: 'line', get: (r) => r.scooterSales },
+  const allLines: PnlLine[] = [
+    { key: 'h-rev', label: 'Sales', kind: 'head' },
+    { key: 'scooterSales', label: 'Scooters sold (after discount)', kind: 'line', get: (r) => r.scooterSales },
     { key: 'partsSales', label: 'Parts and accessories', kind: 'line', get: (r) => r.partsSales },
-    { key: 'charges', label: 'Charges (registration, plate, other)', kind: 'line', get: (r) => r.charges },
+    { key: 'charges', label: 'Registration, plate and other charges', kind: 'line', get: (r) => r.charges },
     { key: 'markup', label: 'Installment markup', kind: 'line', get: (r) => r.markup },
-    { key: 'returns', label: 'Less: sale returns', kind: 'line', get: (r) => r.returns },
-    { key: 'revenue', label: 'Net revenue', kind: 'sub', get: (r) => r.revenue },
-    { key: 'h-cogs', label: 'Cost of goods sold', kind: 'head' },
-    { key: 'cogsScooters', label: 'Scooters (cost + freight + linked expenses)', kind: 'line', get: (r) => r.cogsScooters },
+    { key: 'returns', label: 'Less: returned sales', kind: 'line', get: (r) => r.returns },
+    { key: 'revenue', label: 'Total sales', kind: 'sub', get: (r) => r.revenue },
+    { key: 'h-cogs', label: 'Cost of what was sold', kind: 'head' },
+    { key: 'cogsScooters', label: 'Scooters (price paid, freight, expenses on them)', kind: 'line', get: (r) => r.cogsScooters },
     { key: 'cogsParts', label: 'Parts and accessories', kind: 'line', get: (r) => r.cogsParts },
     { key: 'cogsFree', label: 'Free items given', kind: 'line', get: (r) => r.cogsFree },
     { key: 'cogsReturned', label: 'Less: returned goods back in stock', kind: 'line', get: (r) => r.cogsReturned },
-    { key: 'cogs', label: 'Cost of goods sold', kind: 'sub', get: (r) => r.cogs },
-    { key: 'gross', label: 'Gross profit', kind: 'total', get: (r) => r.gross },
+    { key: 'cogs', label: 'Total cost', kind: 'sub', get: (r) => r.cogs },
+    { key: 'gross', label: 'Gross profit (sales minus cost)', kind: 'total', get: (r) => r.gross },
     { key: 'h-oi', label: 'Other income', kind: 'head' },
     { key: 'lateFees', label: 'Late fees', kind: 'line', get: (r) => r.lateFees },
-    { key: 'deductions', label: 'Deductions on returns', kind: 'line', get: (r) => r.deductions },
+    { key: 'deductions', label: 'Kept from returns', kind: 'line', get: (r) => r.deductions },
     { key: 'forfeits', label: 'Booking advances kept', kind: 'line', get: (r) => r.forfeits },
-    { key: 'otherIncome', label: 'Other income', kind: 'sub', get: (r) => r.otherIncome },
-    { key: 'h-exp', label: 'Operating expenses', kind: 'head' },
+    { key: 'otherIncome', label: 'Total other income', kind: 'sub', get: (r) => r.otherIncome },
+    { key: 'h-exp', label: 'Expenses', kind: 'head' },
     ...pnl.categories.map((c) => ({ key: `exp:${c}`, label: c, kind: 'line' as const, get: (r: PnlRow) => r.expenses[c] || 0 })),
     { key: 'opex', label: 'Total expenses', kind: 'sub', get: (r) => r.opex },
     { key: 'net', label: 'Net profit', kind: 'total', get: (r) => r.net },
   ];
+  // Lines that are zero in every month (no markup, no free items ...) are left out.
+  const lines = allLines.filter((l) => l.kind !== 'line' || !l.get || l.get(pnl.total) !== 0 || pnl.months.some((m) => l.get!(m) !== 0));
 
   const cols: ReportColumn<PnlLine>[] = [
     {
-      header: 'Profit and loss',
+      header: 'Details',
       value: (l) => l.label,
-      render: (l) => <span className={cn(l.kind === 'line' && 'pl-4', l.kind === 'head' && 'text-xs font-semibold uppercase tracking-wide text-muted-foreground')}>{l.label}</span>,
+      render: (l) => (
+        <span className={cn(l.kind === 'line' && 'pl-4', l.kind === 'head' && 'text-[13px] font-semibold uppercase tracking-wide text-muted-foreground')}>{l.label}</span>
+      ),
     },
-    ...pnl.months.map((m) => ({
-      header: fmtMonth(m.month),
-      value: (l: PnlLine) => (l.get ? l.get(m) : null),
-      format: 'money' as const,
-    })),
     {
-      header: 'Total',
+      header: 'Amount',
       value: (l) => (l.get ? l.get(pnl.total) : null),
       format: 'money',
       render: (l) =>
         l.get ? <span className={cn(l.key === 'net' && (pnl.total.net < 0 ? 'text-destructive' : 'text-success'))}>{rs(l.get(pnl.total))}</span> : null,
     },
+    ...pnl.months.map((m) => ({
+      header: fmtMonth(m.month),
+      value: (l: PnlLine) => (l.get ? l.get(m) : null),
+      format: 'money' as const,
+      extra: true,
+    })),
   ];
-  const margin = pnl.total.revenue > 0 ? (pnl.total.net / pnl.total.revenue) * 100 : 0;
   return (
     <ReportTable
-      title="Profit and loss"
-      description="Sales minus cost of scooters sold minus expenses, per month. Sales count in the month the scooter was delivered; returns in the month they came back."
+      title="Statement"
       subtitle={period}
       columns={cols}
       rows={pnl.months.length ? lines : []}
       rowKey={(l) => l.key}
       fileName="profit-and-loss"
       emptyText="No sales or expenses in this period"
-      showSummary
       summary={[
-        ['Net revenue', rs(pnl.total.revenue)],
+        ['Total sales', rs(pnl.total.revenue)],
         ['Gross profit', rs(pnl.total.gross)],
-        ['Other income', rs(pnl.total.otherIncome)],
         ['Expenses', rs(pnl.total.opex)],
         ['Net profit', rs(pnl.total.net)],
-        ['Net margin', `${num(margin, 1)}%`],
       ]}
       rowClassName={(l) => (l.kind === 'total' ? 'bg-muted/60 font-bold' : l.kind === 'sub' ? 'font-semibold' : l.kind === 'head' ? 'bg-muted/20' : undefined)}
-      maxHeightClass="max-h-[720px]"
+      maxHeightClass="max-h-[760px]"
     />
   );
 }
 
 // ------------------------------------------------------------------
-// Installment collection
+// Installments collected
 // ------------------------------------------------------------------
 
 export function CollectionReport({ range, branch, period }: Props) {
@@ -363,50 +393,49 @@ export function CollectionReport({ range, branch, period }: Props) {
   const { rows, total } = useMemo(() => installmentCollection(data, derived, { range, branch }), [data, derived, range, branch]);
   const cols: ReportColumn<CollectionRow>[] = [
     { header: 'Month', value: (r) => fmtMonth(r.month) },
-    { header: 'Installments due', value: (r) => r.dueCount, format: 'number' },
-    { header: 'Amount due', value: (r) => r.due, format: 'money' },
-    { header: 'Collected', value: (r) => r.collected, format: 'money' },
-    { header: 'Receipts', value: (r) => r.receipts, format: 'number' },
-    { header: 'Collection %', value: (r) => r.rate, format: 'percent' },
-    { header: 'Late fees charged', value: (r) => r.lateFees, format: 'money' },
+    { header: 'Was due', value: (r) => r.due, format: 'money', total: total.due },
+    { header: 'Collected', value: (r) => r.collected, format: 'money', total: total.collected },
     {
-      header: 'Still overdue',
+      header: 'Still late',
       value: (r) => r.stillOverdue,
       format: 'money',
+      total: total.stillOverdue,
       render: (r) => <span className={cn(r.stillOverdue > 0 && 'font-semibold text-destructive')}>{rs(r.stillOverdue)}</span>,
     },
+    { header: 'Collected %', value: (r) => r.rate, format: 'percent', total: total.rate },
+    { header: 'Installments due', value: (r) => r.dueCount, format: 'number', total: total.dueCount, extra: true },
+    { header: 'Receipts', value: (r) => r.receipts, format: 'number', total: total.receipts, extra: true },
+    { header: 'Late fees charged', value: (r) => r.lateFees, format: 'money', total: total.lateFees, extra: true },
   ];
   return (
     <ReportTable
-      title="Installment collection"
-      description="Amount due is by due date; collected is by the day the money came in (it may pay older installments)."
+      title="Month by month"
       subtitle={period}
       columns={cols}
       rows={rows}
       rowKey={(r) => r.month}
-      fileName="installment-collection"
+      fileName="installments-collected"
       emptyText="No installments in this period"
-      showSummary
       summary={[
-        ['Due', rs(total.due)],
+        ['Was due', rs(total.due)],
         ['Collected', rs(total.collected)],
-        ['Collection rate', `${num(total.rate, 1)}%`],
-        ['Late fees', rs(total.lateFees)],
-        ['Still overdue', rs(total.stillOverdue)],
+        ['Collected %', `${num(total.rate, 1)}%`],
+        ['Still late', rs(total.stillOverdue)],
       ]}
-      footer={['Total', total.dueCount, total.due, total.collected, total.receipts, total.rate, total.lateFees, total.stillOverdue]}
     />
   );
 }
 
 // ------------------------------------------------------------------
-// Warranty expiry
+// Warranty ending soon
 // ------------------------------------------------------------------
+
+type WarrantyWindow = '30' | '60' | '90' | '180';
 
 export function WarrantyReport({ branch }: { branch: string }) {
   const { data, derived } = useShowroom();
   const navigate = useNavigate();
-  const [days, setDays] = useState('60');
+  const [days, setDays] = useState<WarrantyWindow>('60');
   const rows = useMemo(() => warrantyExpiry(data, derived, { today: derived.today, withinDays: Number(days), branch }), [data, derived, days, branch]);
   const cols: ReportColumn<WarrantyExpiryRow>[] = [
     { header: 'Ends on', value: (r) => r.end, format: 'date' },
@@ -414,35 +443,34 @@ export function WarrantyReport({ branch }: { branch: string }) {
     { header: 'Part', value: (r) => r.part },
     { header: 'Customer', value: (r) => r.customer },
     { header: 'Phone', value: (r) => r.phone },
-    { header: 'Model', value: (r) => r.model },
-    { header: 'Chassis no.', value: (r) => r.chassisNo, render: (r) => <span className="font-mono text-xs">{r.chassisNo}</span> },
-    { header: 'Sale', value: (r) => r.saleNumber },
-    { header: 'Delivered', value: (r) => r.start, format: 'date' },
-    { header: 'Km limit', value: (r) => (r.km ? `${num(r.km)} km` : '') },
+    { header: 'Scooter', value: (r) => r.model },
+    { header: 'Chassis no.', value: (r) => r.chassisNo, render: (r) => <span className="font-mono text-xs">{r.chassisNo}</span>, extra: true },
+    { header: 'Sale no.', value: (r) => r.saleNumber, extra: true },
+    { header: 'Delivered', value: (r) => r.start, format: 'date', extra: true },
+    { header: 'Km limit', value: (r) => (r.km ? `${num(r.km)} km` : ''), extra: true },
   ];
   return (
     <ReportTable
-      title="Warranty expiry"
-      description="Sold scooters whose battery, motor or other part warranty ends soon: a good time to call the customer."
+      title="Warranty ending soon"
       subtitle={`Ending within ${days} days of ${fmtDate(derived.today)}`}
       columns={cols}
       rows={rows}
       rowKey={(r) => r.key}
-      fileName="warranty-expiry"
-      emptyText="No warranty ends in this window"
+      fileName="warranty-ending"
+      emptyText="No warranty ends in this time"
       onRowClick={(r) => navigate(`/stock/units/${r.unitId}`)}
       toolbar={
-        <Select value={days} onValueChange={setDays}>
-          <SelectTrigger className="w-40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="30">Next 30 days</SelectItem>
-            <SelectItem value="60">Next 60 days</SelectItem>
-            <SelectItem value="90">Next 90 days</SelectItem>
-            <SelectItem value="180">Next 180 days</SelectItem>
-          </SelectContent>
-        </Select>
+        <Chips
+          label="Ending within"
+          value={days}
+          onChange={setDays}
+          options={[
+            { value: '30', label: 'Next 30 days' },
+            { value: '60', label: 'Next 60 days' },
+            { value: '90', label: 'Next 90 days' },
+            { value: '180', label: 'Next 180 days' },
+          ]}
+        />
       }
     />
   );

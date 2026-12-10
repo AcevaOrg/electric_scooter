@@ -233,9 +233,27 @@
     flex: none;
     max-width: 42%;
     text-align: left;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     color: hsl(var(--muted-foreground));
+  }
+  /* A labelled cell is a two-column grid: the label on the left, and everything in the cell
+     (name, phone, a second line) stacked on the right instead of squeezed side by side. */
+  .rtable:not([data-scroll-tables] .rtable) td[data-label] {
+    display: grid;
+    grid-template-columns: fit-content(42%) minmax(0, 1fr);
+    column-gap: 0.75rem;
+    row-gap: 0;
+    align-items: center;
+  }
+  .rtable:not([data-scroll-tables] .rtable) td[data-label]::before {
+    grid-column: 1;
+    grid-row: 1 / span 6;
+    max-width: none;
+  }
+  .rtable:not([data-scroll-tables] .rtable) td[data-label] > * {
+    grid-column: 2;
+    justify-self: end;
   }
   .rtable:not([data-scroll-tables] .rtable) td:not([data-label]) { justify-content: flex-end; flex-wrap: wrap; }
   .rtable:not([data-scroll-tables] .rtable) td[colspan] { display: block; text-align: center; }

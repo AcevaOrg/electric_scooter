@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   BarChart3,
   Bike,
   BookOpen,
   CalendarClock,
+  ChevronRight,
   FileSpreadsheet,
   Landmark,
   PiggyBank,
@@ -17,7 +19,7 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Button } from '@/components/ui/button';
 import { ALL_BRANCHES, BranchSelect, Page, PageHeader } from '@/components/showroom/common';
 import { RangeFilter } from '@/components/showroom/reports/RangeFilter';
 import { presetRange, rangeLabel, type Preset } from '@/components/showroom/reports/range';
@@ -36,7 +38,6 @@ import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
 import type { Permissions } from '@/lib/showroom/permissions';
 import type { DateRange } from '@/lib/showroom/reports';
-import { cn } from '@/lib/utils';
 
 type ReportKey =
   | 'stock'
@@ -53,41 +54,51 @@ type ReportKey =
   | 'installments'
   | 'warranty';
 
+type Group = 'money' | 'sales' | 'stock';
+
 interface ReportDef {
   key: ReportKey;
   label: string;
   hint: string;
   icon: LucideIcon;
-  /** Uses the date range filter. */
+  group: Group;
+  /** Uses the period filter. */
   range: boolean;
   /** Uses the branch filter. */
   branch: boolean;
   needs?: keyof Permissions;
 }
 
+const GROUPS: { key: Group; title: string }[] = [
+  { key: 'money', title: 'Money' },
+  { key: 'sales', title: 'Sales and customers' },
+  { key: 'stock', title: 'Stock and suppliers' },
+];
+
+// The keys stay the same: other screens link to /reports?r=cashbook and /reports?r=pnl.
 const REPORTS: ReportDef[] = [
-  { key: 'stock', label: 'Stock', hint: 'Scooters by model, colour, days in stock; parts', icon: Bike, range: false, branch: true },
-  { key: 'unit', label: 'Unit history', hint: 'One scooter from supplier to customer', icon: Search, range: false, branch: false },
-  { key: 'sales', label: 'Sales register', hint: 'By day, model or salesperson', icon: ReceiptText, range: true, branch: true },
-  { key: 'profit', label: 'Profit per scooter', hint: 'Sale price minus all costs', icon: TrendingUp, range: true, branch: true, needs: 'seeProfit' },
-  { key: 'receivables', label: 'Customer dues', hint: 'Who owes what; recovery list', icon: Users, range: false, branch: true },
-  { key: 'payables', label: 'Supplier dues', hint: 'What we owe, oldest first', icon: Truck, range: false, branch: false, needs: 'purchase' },
-  { key: 'ledger', label: 'Ledgers', hint: 'Customer or supplier statement', icon: BookOpen, range: true, branch: false },
-  { key: 'purchases', label: 'Purchase register', hint: 'Invoices by supplier and model', icon: FileSpreadsheet, range: true, branch: true, needs: 'purchase' },
-  { key: 'expenses', label: 'Expenses', hint: 'By category and month', icon: Wallet, range: true, branch: true },
-  { key: 'cashbook', label: 'Cash book / day book', hint: 'Every rupee in and out', icon: Landmark, range: true, branch: true },
-  { key: 'pnl', label: 'Profit and loss', hint: 'Monthly P&L', icon: PiggyBank, range: true, branch: true, needs: 'seeProfit' },
-  { key: 'installments', label: 'Installment collection', hint: 'Collected vs due, late fees', icon: CalendarClock, range: true, branch: true },
-  { key: 'warranty', label: 'Warranty expiry', hint: 'Warranties ending soon', icon: ShieldCheck, range: false, branch: true },
+  { key: 'cashbook', group: 'money', label: 'Money in and out', hint: 'Every payment received and paid, with the balance', icon: Landmark, range: true, branch: true },
+  { key: 'expenses', group: 'money', label: 'Expenses', hint: 'Where the money was spent', icon: Wallet, range: true, branch: true },
+  { key: 'pnl', group: 'money', label: 'Profit and loss', hint: 'Sales minus costs and expenses', icon: PiggyBank, range: true, branch: true, needs: 'seeProfit' },
+  { key: 'profit', group: 'money', label: 'Profit on each scooter', hint: 'What every sold scooter earned', icon: TrendingUp, range: true, branch: true, needs: 'seeProfit' },
+  { key: 'sales', group: 'sales', label: 'Sales', hint: 'What was sold, and for how much', icon: ReceiptText, range: true, branch: true },
+  { key: 'receivables', group: 'sales', label: 'Customers who owe', hint: 'Who owes money, and what to collect', icon: Users, range: false, branch: true },
+  { key: 'installments', group: 'sales', label: 'Installments collected', hint: 'Due and collected, month by month', icon: CalendarClock, range: true, branch: true },
+  { key: 'ledger', group: 'sales', label: 'Account statement', hint: 'Every entry of one customer or supplier', icon: BookOpen, range: true, branch: false },
+  { key: 'stock', group: 'stock', label: 'Stock', hint: 'Scooters and parts in the showroom now', icon: Bike, range: false, branch: true },
+  { key: 'unit', group: 'stock', label: 'Find a scooter', hint: 'Full history of one scooter by its number', icon: Search, range: false, branch: false },
+  { key: 'purchases', group: 'stock', label: 'Purchases', hint: 'Stock bought from suppliers', icon: FileSpreadsheet, range: true, branch: true, needs: 'purchase' },
+  { key: 'payables', group: 'stock', label: 'Suppliers we owe', hint: 'What the showroom still has to pay', icon: Truck, range: false, branch: false, needs: 'purchase' },
+  { key: 'warranty', group: 'stock', label: 'Warranty ending soon', hint: 'Customers to call before their warranty ends', icon: ShieldCheck, range: false, branch: true },
 ];
 
 export default function Reports() {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
   const available = useMemo(() => REPORTS.filter((r) => !r.needs || can[r.needs]), [can]);
-  const requested = params.get('r') as ReportKey | null;
-  const current = available.find((r) => r.key === requested) || available[0];
+  const current = available.find((r) => r.key === params.get('r'));
 
+  // The period and branch stay the same when moving from one report to another.
   const [preset, setPreset] = useState<Preset>('month');
   const [range, setRange] = useState<DateRange>(() => presetRange('month'));
   const [branch, setBranch] = useState<string>(ALL_BRANCHES);
@@ -95,11 +106,51 @@ export default function Reports() {
   const multiBranch = branches.length > 1;
   const period = rangeLabel(range);
 
-  const select = (key: ReportKey) => {
+  const open = (key: ReportKey | null) => {
     const next = new URLSearchParams(params);
-    next.set('r', key);
-    setParams(next, { replace: true });
+    if (key) next.set('r', key);
+    else next.delete('r');
+    setParams(next);
+    window.scrollTo({ top: 0 });
   };
+
+  if (!current) {
+    return (
+      <Page>
+        <PageHeader title="Reports" icon={<BarChart3 className="h-5 w-5" />} />
+        <div className="space-y-7">
+          {GROUPS.map((g) => {
+            const list = available.filter((r) => r.group === g.key);
+            if (!list.length) return null;
+            return (
+              <section key={g.key}>
+                <h2 className="mb-3 text-lg font-semibold">{g.title}</h2>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                  {list.map((r) => (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() => open(r.key)}
+                      className="flex min-w-0 items-center gap-3.5 rounded-xl border bg-card p-4 text-left shadow-card transition-colors hover:border-primary/40 hover:bg-muted/50"
+                    >
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                        <r.icon className="h-5 w-5" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[16px] font-semibold">{r.label}</span>
+                        <span className="mt-0.5 block text-[13.5px] leading-snug text-muted-foreground">{r.hint}</span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      </Page>
+    );
+  }
 
   const body = (() => {
     const p = { range, branch, period };
@@ -135,65 +186,28 @@ export default function Reports() {
 
   return (
     <Page>
-      <PageHeader
-        title="Reports"
-        icon={<BarChart3 className="h-5 w-5" />}
-      />
-      <div className="flex flex-col gap-4 lg:flex-row">
-        {/* Report list: a sidebar on large screens, a dropdown on small ones. */}
-        <div className="lg:hidden">
-          <Select value={current.key} onValueChange={(v) => select(v as ReportKey)}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {available.map((r) => (
-                <SelectItem key={r.key} value={r.key}>
-                  {r.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <nav className="hidden w-60 shrink-0 space-y-1 lg:block" aria-label="Reports">
-          {available.map((r) => (
-            <button
-              key={r.key}
-              type="button"
-              onClick={() => select(r.key)}
-              className={cn(
-                'flex w-full items-start gap-3 rounded-lg border px-3 py-2 text-left transition',
-                r.key === current.key ? 'border-primary/30 bg-primary/10 text-primary' : 'border-transparent hover:bg-accent'
-              )}
-            >
-              <r.icon className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="min-w-0">
-                <span className="block text-sm font-medium">{r.label}</span>
-                <span className="block truncate text-xs text-muted-foreground">{r.hint}</span>
-              </span>
-            </button>
-          ))}
-        </nav>
-
-        <div data-scroll-tables className="min-w-0 flex-1 space-y-4">
-          {(current.range || (current.branch && multiBranch)) && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
-              {current.range && (
-                <RangeFilter
-                  preset={preset}
-                  range={range}
-                  onChange={(p, r) => {
-                    setPreset(p);
-                    setRange(r);
-                  }}
-                />
-              )}
-              {current.branch && <BranchSelect value={branch} onChange={setBranch} />}
-              {current.range && <span className="ml-auto text-sm text-muted-foreground">{period}</span>}
-            </div>
+      <Button variant="ghost" size="sm" className="-ml-2 mb-3 text-muted-foreground" onClick={() => open(null)}>
+        <ArrowLeft className="mr-1.5 h-4 w-4" /> All reports
+      </Button>
+      <PageHeader title={current.label} icon={<current.icon className="h-5 w-5" />} />
+      {(current.range || (current.branch && multiBranch)) && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 shadow-card">
+          {current.range && (
+            <RangeFilter
+              preset={preset}
+              range={range}
+              onChange={(p, r) => {
+                setPreset(p);
+                setRange(r);
+              }}
+            />
           )}
-          {body}
+          {current.branch && multiBranch && <BranchSelect value={branch} onChange={setBranch} />}
+          {current.range && <span className="ml-auto text-[14px] font-medium text-muted-foreground">{period}</span>}
         </div>
+      )}
+      <div data-scroll-tables className="min-w-0 space-y-4">
+        {body}
       </div>
     </Page>
   );

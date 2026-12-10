@@ -10,6 +10,7 @@ import type { Account, PaymentMethod, PaymentSplit } from '@/types/showroom';
 import { NumberInput } from './common';
 
 const METHODS: PaymentMethod[] = ['cash', 'bank', 'jazzcash', 'easypaisa', 'cheque'];
+const SHORT_LABEL: Record<PaymentMethod, string> = { cash: 'Cash', bank: 'Bank', jazzcash: 'JazzCash', easypaisa: 'Easypaisa', cheque: 'Cheque' };
 
 /** Accounts that fit a payment method: cash -> cash accounts, bank/cheque -> banks, wallets by name. */
 export function accountsFor(method: PaymentMethod, accounts: Account[]): Account[] {
@@ -28,8 +29,10 @@ export function defaultSplit(accounts: Account[], amount = 0, method: PaymentMet
 export const splitsTotal = (splits: PaymentSplit[]) => round2(splits.reduce((t, s) => t + (Number(s.amount) || 0), 0));
 
 /**
- * How the money was paid: one or more rows (cash, bank transfer, JazzCash, Easypaisa, cheque),
- * each into an account. `target` shows what is expected and offers to fill the rest.
+ * How the money was paid. One tap picks the method (cash, bank transfer, JazzCash, Easypaisa,
+ * cheque) and the matching account is chosen by itself; the account list only shows when there is
+ * a real choice. A second method can be added for a payment split between two (e.g. cash + bank).
+ * `target` shows what is expected and offers to fill it in.
  */
 export function PaymentSplitsEditor({
   value,
@@ -47,6 +50,7 @@ export function PaymentSplitsEditor({
   const { accounts } = useShowroom();
   const total = splitsTotal(value);
   const diff = target === undefined ? 0 : round2(target - total);
+  const multi = value.length > 1;
 
   const update = (i: number, patch: Partial<PaymentSplit>) => {
     const next = value.map((s, idx) => (idx === i ? { ...s, ...patch } : s));
@@ -58,100 +62,106 @@ export function PaymentSplitsEditor({
   };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       {value.map((s, i) => {
         const options = accountsFor(s.method, accounts);
         return (
-          <div
-            key={i}
-            className={cn(
-              'grid gap-2 [&>*]:min-w-0',
-              compact ? 'grid-cols-2 rounded-lg border bg-muted/30 p-2' : 'grid-cols-2 md:grid-cols-[140px_1fr_140px_1fr_auto]'
-            )}
-          >
-            <Select value={s.method} onValueChange={(v) => update(i, { method: v as PaymentMethod })} disabled={disabled}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {METHODS.map((m) => (
-                  <SelectItem key={m} value={m}>
-                    {PAYMENT_METHOD_LABEL[m]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={s.accountId} onValueChange={(v) => update(i, { accountId: v })} disabled={disabled}>
-              <SelectTrigger>
-                <SelectValue placeholder={options.length ? 'Account' : 'No account: add one in Settings'} />
-              </SelectTrigger>
-              <SelectContent>
-                {options.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {/* Compact (narrow panels): amount, reference and remove share a second row. */}
-            <div className={compact ? 'col-span-2 flex gap-2 [&>*]:min-w-0' : 'contents'}>
-              <NumberInput
-                value={s.amount || ''}
-                onChange={(n) => update(i, { amount: n })}
-                placeholder="Amount"
-                min={0}
-                disabled={disabled}
-                className={compact ? 'flex-1 font-semibold' : undefined}
-              />
-              {(!compact || s.method !== 'cash') && (
-                <Input
-                  value={s.reference || ''}
-                  onChange={(e) => update(i, { reference: e.target.value })}
-                  placeholder={s.method === 'cheque' ? 'Cheque no.' : s.method === 'cash' ? 'Note (optional)' : 'Transaction ID'}
+          <div key={i} className={cn('space-y-2', multi && 'rounded-lg border bg-muted/30 p-2.5')}>
+            {/* Paid by: one tap */}
+            <div className={cn('grid grid-cols-3 gap-1.5', !compact && 'sm:grid-cols-5')} role="radiogroup" aria-label="Paid by">
+              {METHODS.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={s.method === m}
                   disabled={disabled}
-                  className={compact ? 'flex-1' : undefined}
-                />
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="shrink-0"
-                disabled={disabled || value.length <= 1}
-                onClick={() => onChange(value.filter((_, idx) => idx !== i))}
-                title="Remove"
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
+                  onClick={() => update(i, { method: m })}
+                  className={cn(
+                    'min-w-0 truncate rounded-lg border px-1 font-medium transition-colors disabled:opacity-50',
+                    compact ? 'h-10 text-[13.5px]' : 'h-10 text-[15px]',
+                    s.method === m ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-input bg-card hover:bg-muted'
+                  )}
+                >
+                  {SHORT_LABEL[m]}
+                </button>
+              ))}
             </div>
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[15px] font-semibold text-muted-foreground">Rs</span>
+                <NumberInput
+                  value={s.amount || ''}
+                  onChange={(n) => update(i, { amount: n })}
+                  placeholder="0"
+                  min={0}
+                  disabled={disabled}
+                  className="h-12 pl-10 text-lg font-bold md:text-lg"
+                />
+              </div>
+              {multi && (
+                <Button type="button" variant="ghost" size="icon" className="shrink-0" disabled={disabled} onClick={() => onChange(value.filter((_, idx) => idx !== i))} title="Remove">
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+            {options.length > 1 && (
+              <Select value={s.accountId} onValueChange={(v) => update(i, { accountId: v })} disabled={disabled}>
+                <SelectTrigger aria-label="Account">
+                  <SelectValue placeholder="Into which account?" />
+                </SelectTrigger>
+                <SelectContent>
+                  {options.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      {a.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            {options.length === 0 && (
+              <p className="text-sm text-destructive">There is no {PAYMENT_METHOD_LABEL[s.method]} account yet. Add one in Settings &gt; Accounts.</p>
+            )}
+            {s.method !== 'cash' && (
+              <Input
+                value={s.reference || ''}
+                onChange={(e) => update(i, { reference: e.target.value })}
+                placeholder={s.method === 'cheque' ? 'Cheque number' : 'Transaction ID (optional)'}
+                disabled={disabled}
+              />
+            )}
           </div>
         );
       })}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
         <Button
           type="button"
-          variant="outline"
+          variant="link"
           size="sm"
+          className="h-auto px-0 text-[14px]"
           disabled={disabled}
           onClick={() => onChange([...value, defaultSplit(accounts, diff > 0 ? diff : 0, value.some((v) => v.method === 'cash') ? 'bank' : 'cash')])}
         >
-          <Plus className="mr-1 h-3.5 w-3.5" /> Add another method
+          <Plus className="h-3.5 w-3.5" /> Paid by two methods
         </Button>
-        <div className="flex items-center gap-3">
-          <span>
-            Total: <b className="tabular-nums">{rs(total)}</b>
-          </span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {multi && (
+            <span>
+              Total: <b className="tabular-nums">{rs(total)}</b>
+            </span>
+          )}
           {target !== undefined && Math.abs(diff) > 0.009 && (
             <>
-              <span className={cn('tabular-nums', diff > 0 ? 'text-warning' : 'text-destructive')}>
-                {diff > 0 ? `${rs(diff)} short` : `${rs(-diff)} over`}
+              <span className={cn('font-medium tabular-nums', diff > 0 ? 'text-warning' : 'text-destructive')}>
+                {diff > 0 ? `${rs(diff)} less than ${rs(target)}` : `${rs(-diff)} more than ${rs(target)}`}
               </span>
               {value.length > 0 && (
                 <Button
                   type="button"
-                  variant="link"
+                  variant="outline"
                   size="sm"
-                  className="h-auto p-0"
+                  className="h-8"
                   disabled={disabled}
                   onClick={() => {
                     const last = value.length - 1;

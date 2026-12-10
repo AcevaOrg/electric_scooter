@@ -111,7 +111,7 @@ export default function PurchaseDetail() {
         <StatTile label="Scooters" value={liveUnits.length} hint={`${liveUnits.filter((u) => u.status === 'in_stock').length} still in stock`} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader className="pb-2">
             <CardTitle className="text-base">Lines</CardTitle>
@@ -239,7 +239,7 @@ export default function PurchaseDetail() {
               <CardTitle className="text-base">Payments on this invoice</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 text-sm">
-              {payments.length === 0 && <p className="text-muted-foreground">None. Payments to the supplier can also be made from the supplier page.</p>}
+              {payments.length === 0 && <p className="text-muted-foreground">None.</p>}
               {payments.map((p) => {
                 const reversed = derived.reversedIds.has(p.id);
                 return (
@@ -394,9 +394,8 @@ function CancelPurchaseDialog({ open, onOpenChange, invoice, blocked }: { open: 
         <DialogHeader>
           <DialogTitle>Cancel {invoice.number}?</DialogTitle>
           <DialogDescription>
-            For an invoice entered by mistake. Its scooters are removed from stock (their numbers can be entered again), part quantities go back and
-            it stops counting in the supplier balance. Only possible while every scooter from it is still in stock. To send goods back to the
-            supplier, use a purchase return instead. Payments already made stay on the supplier's ledger.
+            For an invoice entered by mistake: its scooters leave stock and it stops counting in the supplier balance. To send goods back,
+            use a purchase return.
           </DialogDescription>
         </DialogHeader>
         {blocked > 0 ? (

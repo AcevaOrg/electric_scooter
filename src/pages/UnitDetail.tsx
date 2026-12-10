@@ -118,7 +118,7 @@ export default function UnitDetail() {
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center justify-between text-base">
@@ -220,7 +220,7 @@ export default function UnitDetail() {
         </Card>
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base">Where it came from</CardTitle>
@@ -252,7 +252,7 @@ export default function UnitDetail() {
                 {tradeIn.conditionNotes && <Row label="Condition notes">{tradeIn.conditionNotes}</Row>}
               </>
             ) : (
-              <p className="text-sm text-muted-foreground">Opening stock (entered at go-live{supplier ? `, supplier ${supplier.name}` : ''}).</p>
+              <p className="text-sm text-muted-foreground">Old stock, added when the system started{supplier ? ` (supplier ${supplier.name})` : ''}.</p>
             )}
             {purchaseReturn && (
               <div className="mt-3 rounded-lg border border-border bg-muted/40 p-3 text-sm">
@@ -347,7 +347,7 @@ export default function UnitDetail() {
         </Card>
       )}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base">Warranty</CardTitle>

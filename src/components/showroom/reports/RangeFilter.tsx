@@ -1,9 +1,11 @@
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { DateRange } from '@/lib/showroom/reports';
+import { Chips } from './ReportTable';
 import { PRESET_LABEL, presetRange, type Preset } from './range';
 
-/** Period picker: presets plus custom from/to dates. */
+const PRESETS: Preset[] = ['today', 'week', 'month', 'last_month', 'year', 'all', 'custom'];
+
+/** Period picker: one tap for the usual periods; "Pick dates" opens from/to dates. */
 export function RangeFilter({
   preset,
   range,
@@ -15,33 +17,31 @@ export function RangeFilter({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Select value={preset} onValueChange={(v) => onChange(v as Preset, v === 'custom' ? range : presetRange(v as Preset))}>
-        <SelectTrigger className="w-40">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {(Object.keys(PRESET_LABEL) as Preset[]).map((p) => (
-            <SelectItem key={p} value={p}>
-              {PRESET_LABEL[p]}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Input
-        type="date"
-        className="w-40"
-        value={range.from || ''}
-        onChange={(e) => onChange('custom', { ...range, from: e.target.value || undefined })}
-        aria-label="From date"
+      <Chips
+        label="Period"
+        value={preset}
+        options={PRESETS.map((p) => ({ value: p, label: p === 'custom' ? 'Pick dates' : PRESET_LABEL[p] }))}
+        onChange={(p) => onChange(p, p === 'custom' ? range : presetRange(p))}
       />
-      <span className="text-sm text-muted-foreground">to</span>
-      <Input
-        type="date"
-        className="w-40"
-        value={range.to || ''}
-        onChange={(e) => onChange('custom', { ...range, to: e.target.value || undefined })}
-        aria-label="To date"
-      />
+      {preset === 'custom' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="date"
+            className="w-40"
+            value={range.from || ''}
+            onChange={(e) => onChange('custom', { ...range, from: e.target.value || undefined })}
+            aria-label="From date"
+          />
+          <span className="text-sm text-muted-foreground">to</span>
+          <Input
+            type="date"
+            className="w-40"
+            value={range.to || ''}
+            onChange={(e) => onChange('custom', { ...range, to: e.target.value || undefined })}
+            aria-label="To date"
+          />
+        </div>
+      )}
     </div>
   );
 }

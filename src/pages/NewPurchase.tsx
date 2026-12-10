@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Bike, Download, Eye, FileSpreadsheet, Package, Plus, Printer, QrCode, Trash2, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bike, ChevronDown, Download, Eye, FileSpreadsheet, Package, Plus, Printer, QrCode, Trash2, Wrench } from 'lucide-react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -65,6 +66,8 @@ export default function NewPurchase() {
   const [addingSupplier, setAddingSupplier] = useState(false);
   const [addingModel, setAddingModel] = useState<string | null>(null);
   const [addingPart, setAddingPart] = useState<string | null>(null);
+  const [moreInvoice, setMoreInvoice] = useState(false);
+  const [moreNumbers, setMoreNumbers] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const suppliers = data.suppliers.filter((s) => !s.isDeleted && s.isActive !== false).sort((a, b) => a.name.localeCompare(b.name));
@@ -256,7 +259,7 @@ export default function NewPurchase() {
     setBusy(true);
     try {
       const inv = await createPurchase(input);
-      toast.success(`Stock-in ${inv.number} saved: ${scooterCount} scooter(s)`);
+      toast.success(`Stock ${inv.number} saved: ${scooterCount} scooter(s) added`);
       setDone(inv);
     } catch (err) {
       toast.error((err as Error).message);
@@ -276,6 +279,7 @@ export default function NewPurchase() {
     setPayNow(false);
     setSplits([]);
     setErrors([]);
+    setMoreInvoice(false);
   };
 
   const newUnits = (inv: PurchaseInvoice) => fresh().data.units.filter((u) => u.purchaseInvoiceId === inv.id && !u.isDeleted);
@@ -283,11 +287,11 @@ export default function NewPurchase() {
   return (
     <Page>
       <PageHeader
-        title="New stock-in"
+        title="Add stock"
         icon={<Package className="h-5 w-5" />}
         actions={
-          <Button variant="ghost" size="sm" onClick={() => navigate('/purchases')}>
-            <ArrowLeft className="mr-1.5 h-4 w-4" /> Purchases
+          <Button variant="ghost" onClick={() => navigate('/purchases')}>
+            <ArrowLeft className="h-4 w-4" /> All purchases
           </Button>
         }
       />
@@ -310,7 +314,7 @@ export default function NewPurchase() {
       {/* 1. Supplier and invoice */}
       <Card className="mb-4">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">1. Supplier invoice</CardTitle>
+          <CardTitle className="text-lg">1. Supplier and bill</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="Supplier" required className="lg:col-span-2">
@@ -336,49 +340,76 @@ export default function NewPurchase() {
               <p className="text-xs text-muted-foreground">Current balance: we owe {rs(Math.max(0, derived.supplierBalance.get(supplierId) || 0))}</p>
             )}
           </Field>
-          <Field label="Supplier's invoice no.">
-            <Input value={supplierInvoiceNo} onChange={(e) => setSupplierInvoiceNo(e.target.value)} />
+          <Field label="Supplier's bill no.">
+            <Input value={supplierInvoiceNo} onChange={(e) => setSupplierInvoiceNo(e.target.value)} placeholder="Optional" />
           </Field>
-          <Field label="Invoice date" required>
+          <Field label="Bill date" required>
             <Input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
           </Field>
-          <Field label="Payment terms">
-            <Input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} placeholder="e.g. 30 days, cash on delivery" />
-          </Field>
-          <Field label="Payment due date">
-            <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-          </Field>
-          <Field label="Notes" className="lg:col-span-2">
-            <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </Field>
+          {moreInvoice || paymentTerms || dueDate || notes ? (
+            <>
+              <Field label="Payment terms">
+                <Input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} placeholder="e.g. 30 days, cash on delivery" />
+              </Field>
+              <Field label="Pay the supplier by">
+                <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              </Field>
+              <Field label="Notes" className="lg:col-span-2">
+                <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
+              </Field>
+            </>
+          ) : (
+            <button type="button" className="justify-self-start text-sm font-medium text-primary hover:underline sm:col-span-2 lg:col-span-4" onClick={() => setMoreInvoice(true)}>
+              + More details
+            </button>
+          )}
         </CardContent>
       </Card>
 
       {/* 2-3. Lines and scooter grid */}
       <Card className="mb-4">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
-          <CardTitle className="text-base">2. Scooters and parts</CardTitle>
+          <CardTitle className="text-lg">2. What came in</CardTitle>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => void downloadStockInTemplate(models)}>
-              <Download className="mr-1.5 h-4 w-4" /> Excel template
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-              <FileSpreadsheet className="mr-1.5 h-4 w-4" /> Import from Excel
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost">
+                  <FileSpreadsheet className="h-4 w-4" /> From Excel <ChevronDown className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuItem onSelect={() => fileRef.current?.click()}>
+                  <FileSpreadsheet className="mr-2 h-4 w-4" /> Import scooters from an Excel file
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void downloadStockInTemplate(models)}>
+                  <Download className="mr-2 h-4 w-4" /> Download the Excel template
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <input ref={fileRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={(e) => void onImport(e.target.files?.[0])} />
-            <Button variant="outline" size="sm" onClick={() => addPartLine()}>
-              <Wrench className="mr-1.5 h-4 w-4" /> Add parts
-            </Button>
-            <Button size="sm" onClick={() => addModelLine()}>
-              <Bike className="mr-1.5 h-4 w-4" /> Add scooters
-            </Button>
+            {lines.length > 0 && (
+              <>
+                <Button variant="outline" onClick={() => addPartLine()}>
+                  <Wrench className="h-4 w-4" /> Add parts
+                </Button>
+                <Button onClick={() => addModelLine()}>
+                  <Bike className="h-4 w-4" /> Add scooters
+                </Button>
+              </>
+            )}
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
           {lines.length === 0 && (
-            <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              Add a scooter model and quantity: one row per scooter for its numbers (10 scooters = 10 rows). Or import the rows from Excel, or paste
-              cells copied from Excel into the grid.
+            <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed p-8 text-center">
+              <div className="flex flex-wrap justify-center gap-3">
+                <Button size="lg" onClick={() => addModelLine()}>
+                  <Bike className="h-5 w-5" /> Add scooters
+                </Button>
+                <Button size="lg" variant="outline" onClick={() => addPartLine()}>
+                  <Wrench className="h-5 w-5" /> Add parts
+                </Button>
+              </div>
             </div>
           )}
           {lines.map((l, li) =>
@@ -392,6 +423,8 @@ export default function NewPurchase() {
                 shares={shares}
                 dupMotor={dupMotor}
                 dupChassis={dupChassis}
+                moreNumbers={moreNumbers}
+                onMoreNumbers={() => setMoreNumbers((v) => !v)}
                 onModel={(id) => setModel(l.key, id)}
                 onQty={(n) => setQty(l.key, n)}
                 onCost={(n) => updateLine(l.key, (x) => ({ ...x, unitCost: n }))}
@@ -403,7 +436,7 @@ export default function NewPurchase() {
               />
             ) : (
               <div key={l.key} className="grid items-end gap-2 rounded-lg border p-3 sm:grid-cols-[1fr_100px_140px_140px_auto]">
-                <Field label={`Line ${li + 1}: part`}>
+                <Field label="Part">
                   <div className="flex gap-2">
                     <Select
                       value={l.partId}
@@ -425,10 +458,10 @@ export default function NewPurchase() {
                     </Button>
                   </div>
                 </Field>
-                <Field label="Qty">
+                <Field label="How many">
                   <NumberInput value={l.qty} onChange={(n) => updateLine(l.key, (x) => (x.kind === 'part' ? { ...x, qty: n } : x))} min={1} />
                 </Field>
-                <Field label="Unit cost (Rs)">
+                <Field label="Cost of one (Rs)">
                   <NumberInput value={l.unitCost} onChange={(n) => updateLine(l.key, (x) => ({ ...x, unitCost: n }))} min={0} />
                 </Field>
                 <div className="pb-2 text-right text-sm font-semibold tabular-nums">{rs(l.qty * l.unitCost)}</div>
@@ -446,17 +479,17 @@ export default function NewPurchase() {
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* 4. Extra costs */}
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-3">
-            <CardTitle className="text-base">3. Extra costs (freight, loading)</CardTitle>
+            <CardTitle className="text-lg">3. Extra costs</CardTitle>
             <Button variant="outline" size="sm" onClick={() => setExtraCosts((x) => [...x, { label: x.length ? 'Loading' : 'Freight', amount: 0 }])}>
-              <Plus className="mr-1 h-3.5 w-3.5" /> Add
+              <Plus className="h-4 w-4" /> Add a cost
             </Button>
           </CardHeader>
           <CardContent className="space-y-3">
-            {extraCosts.length === 0 && <p className="text-sm text-muted-foreground">None. Extra costs are spread over the scooters so profit per scooter is true.</p>}
+            {extraCosts.length === 0 && <p className="text-[15px] text-muted-foreground">Freight, loading or other costs (optional). They are shared over the scooters.</p>}
             {extraCosts.map((x, i) => (
               <div key={i} className="grid grid-cols-[1fr_140px_36px] gap-2">
                 <Input value={x.label} onChange={(e) => setExtraCosts((list) => list.map((y, j) => (j === i ? { ...y, label: e.target.value } : y)))} placeholder="Label" />
@@ -483,7 +516,7 @@ export default function NewPurchase() {
                   <p className="text-xs font-medium">Who was paid</p>
                   <RadioGroup value={paidTo} onValueChange={(v) => setPaidTo(v as 'supplier' | 'separately')} className="space-y-1">
                     <label className="flex items-center gap-2 text-sm">
-                      <RadioGroupItem value="supplier" /> On the supplier's bill (adds to what we owe them)
+                      <RadioGroupItem value="supplier" /> On the supplier's bill
                     </label>
                     <label className="flex items-center gap-2 text-sm">
                       <RadioGroupItem value="separately" /> Paid separately now (transporter, labour)
@@ -506,7 +539,7 @@ export default function NewPurchase() {
                 </div>
                 {scooterCount > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    {spread === 'equal' ? `${rs(extraTotal / scooterCount)} per scooter` : 'Each scooter\'s share is shown in its row.'}
+                    {spread === 'equal' ? `${rs(extraTotal / scooterCount)} per scooter` : 'Shown in each row.'}
                   </p>
                 )}
               </>
@@ -517,7 +550,7 @@ export default function NewPurchase() {
         {/* 5-6. Totals and payment */}
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">4. Total and payment</CardTitle>
+            <CardTitle className="text-lg">4. Total and payment</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-1 text-sm">
@@ -534,7 +567,7 @@ export default function NewPurchase() {
                 </div>
               )}
               <div className="flex justify-between border-t pt-2 text-base font-bold">
-                <span>Added to supplier balance</span>
+                <span>Total bill</span>
                 <span className="tabular-nums">{rs(invoiceTotal)}</span>
               </div>
             </div>
@@ -546,11 +579,11 @@ export default function NewPurchase() {
                   if (v && !splits.length) setSplits([defaultSplit(accounts, invoiceTotal)]);
                 }}
               />
-              Pay the supplier now (fully or partly)
+              Pay the supplier now
             </label>
             {payNow && <PaymentSplitsEditor value={splits} onChange={setSplits} target={invoiceTotal} compact />}
-            <Button className="w-full" size="lg" onClick={() => void save()} disabled={busy || !lines.length}>
-              Save stock-in {scooterCount ? `(${scooterCount} scooter${scooterCount === 1 ? '' : 's'})` : ''}
+            <Button className="h-14 w-full bg-emerald-600 text-[17px] font-bold text-white hover:bg-emerald-500" onClick={() => void save()} disabled={busy || !lines.length}>
+              Save {scooterCount ? `${scooterCount} scooter${scooterCount === 1 ? '' : 's'}` : 'stock'}
             </Button>
           </CardContent>
         </Card>
@@ -578,7 +611,7 @@ export default function NewPurchase() {
       <Dialog open={!!done} onOpenChange={(o) => !o && reset()}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Stock-in {done?.number} saved</DialogTitle>
+            <DialogTitle>Stock {done?.number} saved</DialogTitle>
             <DialogDescription>
               {done && `${done.lines.filter((l) => l.kind === 'model').reduce((t, l) => t + l.qty, 0)} scooter(s) now in stock. Total ${rs(done.total)}.`}
             </DialogDescription>
@@ -594,7 +627,7 @@ export default function NewPurchase() {
               <Eye className="mr-1.5 h-4 w-4" /> View invoice
             </Button>
             <Button onClick={reset}>
-              <Plus className="mr-1.5 h-4 w-4" /> New stock-in
+              <Plus className="h-4 w-4" /> Add more stock
             </Button>
           </div>
         </DialogContent>
@@ -628,6 +661,8 @@ function ScooterLineCard({
   shares,
   dupMotor,
   dupChassis,
+  moreNumbers,
+  onMoreNumbers,
   onModel,
   onQty,
   onCost,
@@ -644,6 +679,8 @@ function ScooterLineCard({
   shares: Map<string, number>;
   dupMotor: (v: string) => boolean;
   dupChassis: (v: string) => boolean;
+  moreNumbers: boolean;
+  onMoreNumbers: () => void;
   onModel: (id: string) => void;
   onQty: (n: number) => void;
   onCost: (n: number) => void;
@@ -656,15 +693,17 @@ function ScooterLineCard({
   const model = models.find((m) => m.id === line.modelId);
   const batteries = Math.max(1, model?.batteriesPerScooter || 1, ...line.rows.map((r) => r.batterySerials.length));
   const colourList = model?.colors.length ? model.colors : colours;
-  const cell = 'h-8 text-xs';
+  const cell = 'h-9 text-sm md:text-sm';
   const serial = cn(cell, 'font-mono uppercase');
   const thisYear = new Date().getFullYear();
   const anyShare = line.rows.some((r) => (shares.get(r.key) || 0) > 0);
+  // Controller, charger and key numbers are optional: their columns show on request or once filled.
+  const showOptional = moreNumbers || line.rows.some((r) => r.controllerSerial || r.chargerSerial || r.keyNo);
 
   return (
     <div className="rounded-lg border">
       <div className="grid items-end gap-2 border-b bg-muted/30 p-3 sm:grid-cols-[1fr_100px_150px_auto_auto]">
-        <Field label={`Line ${index + 1}: scooter model`}>
+        <Field label={`Scooter model${index ? ` (line ${index + 1})` : ''}`}>
           <div className="flex gap-2">
             <Select value={line.modelId} onValueChange={onModel}>
               <SelectTrigger>
@@ -684,10 +723,10 @@ function ScooterLineCard({
             </Button>
           </div>
         </Field>
-        <Field label="Quantity">
+        <Field label="How many">
           <NumberInput value={line.rows.length} onChange={onQty} min={0} step={1} />
         </Field>
-        <Field label="Unit cost (Rs)">
+        <Field label="Cost of one (Rs)">
           <NumberInput value={line.unitCost} onChange={onCost} min={0} />
         </Field>
         <div className="pb-2 text-right text-sm font-semibold tabular-nums">{rs(line.rows.length * (line.unitCost || 0))}</div>
@@ -697,7 +736,7 @@ function ScooterLineCard({
       </div>
       {line.rows.length > 0 && (
         <div className="overflow-x-auto p-2">
-          <table className="w-full min-w-[980px] text-xs">
+          <table className={cn('w-full text-sm', showOptional ? 'min-w-[1040px]' : 'min-w-[760px]')}>
             <thead>
               <tr className="text-left text-muted-foreground">
                 <th className="w-8 px-1 py-1">#</th>
@@ -708,9 +747,13 @@ function ScooterLineCard({
                     Battery {batteries > 1 ? i + 1 : ''} *
                   </th>
                 ))}
-                <th className="px-1 py-1">Controller</th>
-                <th className="px-1 py-1">Charger</th>
-                <th className="w-20 px-1 py-1">Key</th>
+                {showOptional && (
+                  <>
+                    <th className="px-1 py-1">Controller</th>
+                    <th className="px-1 py-1">Charger</th>
+                    <th className="w-20 px-1 py-1">Key</th>
+                  </>
+                )}
                 <th className="w-32 px-1 py-1">Colour *</th>
                 <th className="w-20 px-1 py-1">Year *</th>
                 <th className="w-28 px-1 py-1">Sale price</th>
@@ -754,15 +797,19 @@ function ScooterLineCard({
                       />
                     </td>
                   ))}
-                  <td className="px-1 py-0.5">
-                    <Input className={serial} value={r.controllerSerial} onChange={(e) => onRow(i, { controllerSerial: e.target.value })} onPaste={(e) => onPaste(e, i, 'controllerSerial')} />
-                  </td>
-                  <td className="px-1 py-0.5">
-                    <Input className={serial} value={r.chargerSerial} onChange={(e) => onRow(i, { chargerSerial: e.target.value })} onPaste={(e) => onPaste(e, i, 'chargerSerial')} />
-                  </td>
-                  <td className="px-1 py-0.5">
-                    <Input className={cell} value={r.keyNo} onChange={(e) => onRow(i, { keyNo: e.target.value })} onPaste={(e) => onPaste(e, i, 'keyNo')} />
-                  </td>
+                  {showOptional && (
+                    <>
+                      <td className="px-1 py-0.5">
+                        <Input className={serial} value={r.controllerSerial} onChange={(e) => onRow(i, { controllerSerial: e.target.value })} onPaste={(e) => onPaste(e, i, 'controllerSerial')} />
+                      </td>
+                      <td className="px-1 py-0.5">
+                        <Input className={serial} value={r.chargerSerial} onChange={(e) => onRow(i, { chargerSerial: e.target.value })} onPaste={(e) => onPaste(e, i, 'chargerSerial')} />
+                      </td>
+                      <td className="px-1 py-0.5">
+                        <Input className={cell} value={r.keyNo} onChange={(e) => onRow(i, { keyNo: e.target.value })} onPaste={(e) => onPaste(e, i, 'keyNo')} />
+                      </td>
+                    </>
+                  )}
                   <td className="px-1 py-0.5">
                     {model?.colors.length ? (
                       <Select value={r.color} onValueChange={(v) => onRow(i, { color: v })}>
@@ -817,7 +864,13 @@ function ScooterLineCard({
               <option key={c} value={c} />
             ))}
           </datalist>
-          <p className="px-1 pt-1 text-xs text-muted-foreground">Tip: copy rows from Excel and paste into the first cell to fill the grid.</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-2">
+            {!line.rows.some((r) => r.controllerSerial || r.chargerSerial || r.keyNo) && (
+              <Button type="button" variant="link" size="sm" className="h-auto px-0" onClick={onMoreNumbers}>
+                {moreNumbers ? 'Hide controller, charger and key numbers' : '+ Controller, charger and key numbers'}
+              </Button>
+            )}
+          </div>
         </div>
       )}
     </div>
