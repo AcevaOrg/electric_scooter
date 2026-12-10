@@ -49,8 +49,8 @@ export class PageErrorBoundary extends Component<{ children: ReactNode; resetKey
         <h1 className="text-xl font-semibold tracking-tight">{chunk ? 'This page could not be loaded' : 'Something went wrong on this page'}</h1>
         <p className="mt-2 text-[14px] text-muted-foreground">
           {chunk
-            ? 'The app could not download this page. If you run it with "npm run dev", make sure that window is still open, then reload.'
-            : 'Your data is safe: nothing was lost. Reload the page; if it happens again, send the message below to support.'}
+            ? 'Please reload the page.'
+            : 'Your data is safe. Please reload the page. If it happens again, contact support.'}
         </p>
         <pre className="mt-5 max-h-40 w-full overflow-auto rounded-lg border bg-muted/50 p-3 text-left font-mono text-[12px] text-muted-foreground">
           {error.message || String(error)}

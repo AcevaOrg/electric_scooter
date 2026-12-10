@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
@@ -36,6 +36,7 @@ export function CustomerFormDialog({
   const [form, setForm] = useState<Partial<Customer>>({});
   const [saved, setSaved] = useState<Customer | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showMore, setShowMore] = useState(false);
 
   // Reset when opened.
   const [lastOpen, setLastOpen] = useState(false);
@@ -44,6 +45,8 @@ export function CustomerFormDialog({
     if (open) {
       setForm(customer ? { ...customer } : { name: initialName || '', openingBalance: 0 });
       setSaved(null);
+      // Rarely needed fields stay folded unless this customer already uses them.
+      setShowMore(!!customer && (!!customer.openingBalance || !!customer.notes || customer.isActive === false));
     }
   }
 
@@ -75,17 +78,11 @@ export function CustomerFormDialog({
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{customer ? 'Edit customer' : saved ? 'Customer added' : 'New customer'}</DialogTitle>
-          <DialogDescription>
-            {saved ? 'Add the CNIC photos now, or later from the customer page.' : 'Name, phone and CNIC are printed on the invoice.'}
-          </DialogDescription>
         </DialogHeader>
         {!saved && (
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Full name" required>
               <Input value={form.name || ''} onChange={(e) => set({ name: e.target.value })} autoFocus />
-            </Field>
-            <Field label="Father name">
-              <Input value={form.fatherName || ''} onChange={(e) => set({ fatherName: e.target.value })} />
             </Field>
             <Field label="Phone" required>
               <Input value={form.phone || ''} onChange={(e) => set({ phone: e.target.value })} placeholder="03XX-XXXXXXX" inputMode="tel" />
@@ -93,22 +90,33 @@ export function CustomerFormDialog({
             <Field label="CNIC">
               <Input value={form.cnic || ''} onChange={(e) => set({ cnic: formatCnic(e.target.value) })} placeholder="35202-1234567-1" inputMode="numeric" />
             </Field>
+            <Field label="Father name">
+              <Input value={form.fatherName || ''} onChange={(e) => set({ fatherName: e.target.value })} />
+            </Field>
             <Field label="Address" className="sm:col-span-2">
               <Textarea value={form.address || ''} onChange={(e) => set({ address: e.target.value })} rows={2} />
             </Field>
-            {(!customer || can.editMasterData) && (
-              <Field label="Opening balance (owed at go-live)">
-                <NumberInput value={form.openingBalance ?? 0} onChange={(n) => set({ openingBalance: n })} />
-              </Field>
-            )}
-            <Field label="Notes" className={cn(!customer || can.editMasterData ? '' : 'sm:col-span-2')}>
-              <Input value={form.notes || ''} onChange={(e) => set({ notes: e.target.value })} />
-            </Field>
-            {customer && (
-              <label className="flex items-center gap-2 text-sm sm:col-span-2">
-                <Checkbox checked={form.isActive !== false} onCheckedChange={(v) => set({ isActive: !!v })} />
-                Active
-              </label>
+            {showMore ? (
+              <>
+                {(!customer || can.editMasterData) && (
+                  <Field label="Old balance" hint="Leave 0 for a new customer.">
+                    <NumberInput value={form.openingBalance ?? 0} onChange={(n) => set({ openingBalance: n })} />
+                  </Field>
+                )}
+                <Field label="Notes" className={cn(!customer || can.editMasterData ? '' : 'sm:col-span-2')}>
+                  <Input value={form.notes || ''} onChange={(e) => set({ notes: e.target.value })} />
+                </Field>
+                {customer && (
+                  <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                    <Checkbox checked={form.isActive !== false} onCheckedChange={(v) => set({ isActive: !!v })} />
+                    Active customer
+                  </label>
+                )}
+              </>
+            ) : (
+              <button type="button" className="justify-self-start text-sm font-medium text-primary hover:underline sm:col-span-2" onClick={() => setShowMore(true)}>
+                + More details (old balance, notes)
+              </button>
             )}
           </div>
         )}
@@ -140,11 +148,14 @@ export function CustomerPicker({
   onChange,
   allowWalkIn,
   className,
+  addButton,
 }: {
   value: string;
   onChange: (id: string) => void;
   allowWalkIn?: boolean;
   className?: string;
+  /** Show a "New customer" button next to the search box (not only inside the list). */
+  addButton?: boolean;
 }) {
   const { data, derived } = useShowroom();
   const [open, setOpen] = useState(false);
@@ -163,10 +174,10 @@ export function CustomerPicker({
   ).slice(0, 50);
 
   return (
-    <>
+    <div className={cn(addButton && 'flex flex-col gap-2 sm:flex-row')}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="outline" role="combobox" className={cn('w-full justify-between font-normal', className)}>
+          <Button variant="outline" role="combobox" className={cn('w-full min-w-0 justify-between font-normal', addButton && 'sm:flex-1', className)}>
             <span className="flex min-w-0 items-center gap-2 truncate">
               <UserRound className="h-4 w-4 shrink-0 text-muted-foreground" />
               {selected ? (
@@ -175,7 +186,7 @@ export function CustomerPicker({
                   {selected.phone && <span className="text-muted-foreground"> · {selected.phone}</span>}
                 </span>
               ) : (
-                <span className="text-muted-foreground">Search customer by name, phone or CNIC</span>
+                <span className="text-muted-foreground">{addButton ? 'Search name, phone or CNIC' : 'Search customer by name, phone or CNIC'}</span>
               )}
             </span>
             <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
@@ -240,6 +251,11 @@ export function CustomerPicker({
           </Command>
         </PopoverContent>
       </Popover>
+      {addButton && (
+        <Button type="button" variant="outline" className={cn('shrink-0 border-primary/40 text-primary hover:bg-primary/5 hover:text-primary', className)} onClick={() => setAdding(true)}>
+          <Plus className="h-4 w-4" /> New customer
+        </Button>
+      )}
       <CustomerFormDialog
         open={adding}
         onOpenChange={setAdding}
@@ -249,6 +265,6 @@ export function CustomerPicker({
           setQuery('');
         }}
       />
-    </>
+    </div>
   );
 }

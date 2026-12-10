@@ -135,7 +135,7 @@ export default function CustomerDetail() {
         <div className="flex flex-wrap gap-2">
           {can.receivePayments && (
             <Button onClick={() => setReceiving({})}>
-              <Banknote className="mr-1.5 h-4 w-4" /> Receive payment
+              <Banknote className="h-4 w-4" /> Collect payment
             </Button>
           )}
           {can.sell && (
@@ -165,7 +165,7 @@ export default function CustomerDetail() {
       </div>
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Balance due" value={rs(Math.max(0, balance))} tone={balance > 0.5 ? 'bad' : undefined} />
+        <StatTile label="Owes us" value={rs(Math.max(0, balance))} tone={balance > 0.5 ? 'bad' : undefined} />
         <StatTile
           label="Customer credit"
           value={rs(credit)}
@@ -176,7 +176,7 @@ export default function CustomerDetail() {
               : 'Overpayment or refund due, used on the next sale'
           }
         />
-        <StatTile label="Overdue installments" value={overdue.length} tone={overdue.length ? 'bad' : undefined} hint={overdue.length ? rs(overdueAmount) : undefined} />
+        <StatTile label="Late installments" value={overdue.length} tone={overdue.length ? 'bad' : undefined} hint={overdue.length ? rs(overdueAmount) : undefined} />
         <StatTile label="Sales / bookings" value={sales.length} />
       </div>
 
@@ -190,7 +190,7 @@ export default function CustomerDetail() {
         </TabsList>
 
         <TabsContent value="overview" className="space-y-4">
-          <div className="grid gap-4 lg:grid-cols-[1fr_1.4fr]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1.4fr]">
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">Profile</CardTitle>
@@ -394,7 +394,7 @@ export default function CustomerDetail() {
 
         <TabsContent value="messages">
           {messages.length === 0 ? (
-            <EmptyState title="No messages" text="WhatsApp and SMS reminders sent to this customer are listed here." />
+            <EmptyState title="No messages" />
           ) : (
             <div className="space-y-2">
               {messages.map((m) => (
@@ -423,7 +423,7 @@ export default function CustomerDetail() {
         open={refunding}
         onOpenChange={setRefunding}
         title="Refund customer credit"
-        description={`${customer.name} has ${rs(credit)} credit. Money paid back is recorded as a payment voucher.`}
+        description={`${customer.name} has ${rs(credit)} credit.`}
         target={credit}
         maxAmount={credit}
         submitLabel="Refund"

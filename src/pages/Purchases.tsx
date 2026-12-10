@@ -35,7 +35,7 @@ export default function Purchases() {
         icon={<Package className="h-5 w-5" />}
         actions={
           <Button onClick={() => navigate('/purchases/new')}>
-            <Plus className="mr-1.5 h-4 w-4" /> New stock-in
+            <Plus className="h-4 w-4" /> Add stock
           </Button>
         }
       />
@@ -148,10 +148,9 @@ function InvoicesTab() {
         <EmptyState
           icon={<Package className="h-10 w-10" />}
           title="No purchase invoices"
-          text="Every scooter enters stock on a supplier invoice, so it traces back to a supplier, a cost and a date."
           action={
             <Button onClick={() => navigate('/purchases/new')}>
-              <Plus className="mr-1.5 h-4 w-4" /> New stock-in
+              <Plus className="h-4 w-4" /> Add stock
             </Button>
           }
         />
@@ -229,7 +228,7 @@ function ReturnsTab() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">Send a scooter back by its chassis number: it leaves stock and the supplier balance drops.</p>
+        <p className="text-sm text-muted-foreground">Send a scooter back to its supplier.</p>
         <Button onClick={() => setOpen(true)}>
           <Undo2 className="mr-1.5 h-4 w-4" /> New purchase return
         </Button>

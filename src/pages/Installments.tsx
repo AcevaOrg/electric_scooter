@@ -1,19 +1,18 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { AlertTriangle, CalendarClock, CalendarDays, MessageCircle, MessageSquare, Printer, Wallet } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { AlertTriangle, CalendarClock, CalendarDays, HandCoins, MessageCircle, MessageSquare, Printer, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { EmptyState, InstallmentBadge, Page, PageHeader, SaleStatusBadge, StatTile } from '@/components/showroom/common';
+import { EmptyState, Page, PageHeader, SaleStatusBadge, StatTile } from '@/components/showroom/common';
 import { ReceivePaymentDialog } from '@/components/showroom/PaymentDialogs';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
 import { type InstallmentFin, daysOf } from '@/lib/showroom/derive';
 import { addPeriods } from '@/lib/showroom/installments';
-import { cmpText, dayOf, fmtDate, parseDay, rs, todayStr } from '@/lib/showroom/format';
+import { cmpText, fmtDate, parseDay, rs, todayStr } from '@/lib/showroom/format';
 import { fillTemplate, openWhatsApp } from '@/lib/showroom/messaging';
 import { printReport, type ReportColumn } from '@/lib/reportExport';
 import { cn } from '@/lib/utils';
@@ -26,8 +25,11 @@ interface InstRow {
   customer?: Customer;
   scooter: string;
   model: string;
+  chassis: string;
   fin: InstallmentFin;
 }
+
+type Tab = 'now' | 'week' | 'upcoming' | 'promised' | 'plans';
 
 function addDays(day: string, n: number): string {
   const d = parseDay(day);
@@ -35,11 +37,29 @@ function addDays(day: string, n: number): string {
   return todayStr(d);
 }
 
+function daysBetween(from: string, to: string): number {
+  return Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / 86400000);
+}
+
+/** Old links (?tab=overdue / ?tab=today) open the "Collect now" list. */
+function tabFromUrl(v: string | null): Tab {
+  if (v === 'week' || v === 'upcoming' || v === 'promised' || v === 'plans') return v;
+  return 'now';
+}
+
 export default function Installments() {
   const { data, derived, settings, logMessage } = useShowroom();
   const { can } = useAuth();
+  const [params, setParams] = useSearchParams();
   const [collect, setCollect] = useState<{ customerId: string; saleId: string } | null>(null);
-  const [tab, setTab] = useState('overdue');
+  const [tab, setTabState] = useState<Tab>(() => tabFromUrl(params.get('tab')));
+  useEffect(() => setTabState(tabFromUrl(params.get('tab'))), [params]);
+  const setTab = (t: string) => {
+    setTabState(t as Tab);
+    const next = new URLSearchParams(params);
+    next.set('tab', t);
+    setParams(next, { replace: true });
+  };
   const today = derived.today;
   const weekEnd = addDays(today, 7);
 
@@ -47,7 +67,8 @@ export default function Installments() {
     const line = sale.lines.find((l) => l.kind === 'unit');
     const u = line?.unitId ? derived.unitById.get(line.unitId) : undefined;
     const m = derived.modelById.get(line?.modelId || u?.modelId || '');
-    return { scooter: `${m ? `${m.brand} ${m.name}` : line?.description || '-'}${u ? ` · ${u.chassisNo}` : ''}`, model: m ? `${m.brand} ${m.name}` : line?.description || 'scooter' };
+    const model = m ? `${m.brand} ${m.name}` : line?.description || 'scooter';
+    return { scooter: `${m ? `${m.brand} ${m.name}` : line?.description || '-'}${u ? ` · ${u.chassisNo}` : ''}`, model, chassis: u?.chassisNo || '' };
   };
 
   const open = useMemo<InstRow[]>(() => {
@@ -65,6 +86,8 @@ export default function Installments() {
 
   const dueToday = open.filter((r) => r.fin.state === 'due_today');
   const overdue = open.filter((r) => r.fin.state === 'overdue').sort((a, b) => b.fin.daysLate - a.fin.daysLate);
+  // Collect now: the latest first, then those due today.
+  const now = useMemo(() => [...overdue, ...dueToday], [overdue, dueToday]);
   const week = open.filter((r) => r.fin.state === 'overdue' || (r.inst.dueDate >= today && r.inst.dueDate <= weekEnd));
   const upcoming = useMemo(() => {
     // The next unpaid installment of each plan that is not yet due.
@@ -119,7 +142,6 @@ export default function Installments() {
   }, [derived, today]);
 
   const sum = (rows: InstRow[]) => rows.reduce((t, r) => t + r.fin.remaining, 0);
-  const activePlans = plans.filter((p) => p.fin.balance > 0.5 && p.sale.status !== 'returned').length;
 
   const sendWhatsApp = (r: InstRow) => {
     if (!r.customer?.phone) {
@@ -154,7 +176,7 @@ export default function Installments() {
       store: settings.storeName,
     });
     void logMessage({ channel: 'sms', recipient: r.customer.phone, customerId: r.customer.id, text, status: 'queued', relatedType: 'installment', relatedId: r.inst.id });
-    toast.info('SMS queued. Automatic SMS sending will be switched on later (Settings > Messaging).');
+    toast.success('SMS reminder queued.');
   };
 
   const printList = (title: string, rows: InstRow[]) => {
@@ -184,150 +206,144 @@ export default function Installments() {
     });
   };
 
-  const instTable = (rows: InstRow[], emptyTitle: string) =>
+  const whenText = (r: InstRow) => {
+    if (r.fin.state === 'overdue') return { text: `${r.fin.daysLate} day${r.fin.daysLate === 1 ? '' : 's'} late`, cls: 'text-destructive font-semibold' };
+    if (r.fin.state === 'due_today') return { text: 'Due today', cls: 'text-warning font-semibold' };
+    const n = daysBetween(today, r.inst.dueDate);
+    return { text: n === 1 ? 'Tomorrow' : `In ${n} days`, cls: 'text-muted-foreground' };
+  };
+
+  const instTable = (rows: InstRow[], emptyTitle: string, emptyText?: string) =>
     rows.length === 0 ? (
-      <EmptyState icon={<CalendarClock className="h-8 w-8" />} title={emptyTitle} />
+      <EmptyState icon={<CalendarClock className="h-8 w-8" />} title={emptyTitle} text={emptyText} />
     ) : (
       <ShowMore rows={rows}>
         {(visible, more) => (
-      <div className="overflow-x-auto rounded-lg border bg-card">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Customer</TableHead>
-              <TableHead>Sale</TableHead>
-              <TableHead>Scooter</TableHead>
-              <TableHead className="text-center">No.</TableHead>
-              <TableHead>Due date</TableHead>
-              <TableHead className="text-right">Amount</TableHead>
-              <TableHead className="text-right">Late fee</TableHead>
-              <TableHead className="text-right">Remaining</TableHead>
-              <TableHead className="text-right">Days late</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {visible.map((r) => (
-              <TableRow key={r.inst.id}>
-                <TableCell className="whitespace-nowrap">
-                  {r.customer ? (
-                    <Link to={`/customers/${r.customer.id}`} className="font-medium hover:underline">
-                      {r.customer.name}
-                    </Link>
-                  ) : (
-                    '-'
-                  )}
-                  <div className="text-xs text-muted-foreground">{r.customer?.phone}</div>
-                </TableCell>
-                <TableCell className="whitespace-nowrap">
-                  <Link to={`/sales/${r.sale.id}`} className="font-mono text-xs hover:underline">
-                    {r.sale.number}
-                  </Link>
-                </TableCell>
-                <TableCell className="max-w-[220px] truncate text-xs">{r.scooter}</TableCell>
-                <TableCell className="text-center tabular-nums">
-                  {r.inst.seq}/{r.sale.plan?.count}
-                </TableCell>
-                <TableCell className="whitespace-nowrap">{fmtDate(r.inst.dueDate)}</TableCell>
-                <TableCell className="text-right tabular-nums">{rs(r.inst.amount)}</TableCell>
-                <TableCell className="text-right tabular-nums">{r.inst.lateFee ? rs(r.inst.lateFee) : '-'}</TableCell>
-                <TableCell className="text-right font-semibold tabular-nums">{rs(r.fin.remaining)}</TableCell>
-                <TableCell className={cn('text-right tabular-nums', r.fin.daysLate > 0 && 'text-destructive')}>{r.fin.daysLate || '-'}</TableCell>
-                <TableCell>
-                  <InstallmentBadge state={r.fin.state} partial={r.fin.isPartial} />
-                </TableCell>
-                <TableCell className="whitespace-nowrap text-right">
-                  {can.receivePayments && (
-                    <Button size="sm" className="mr-1" onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })}>
-                      Collect
-                    </Button>
-                  )}
-                  <Button variant="ghost" size="icon" title="WhatsApp reminder" onClick={() => sendWhatsApp(r)} disabled={!r.customer?.phone}>
-                    <MessageCircle className="h-4 w-4" />
-                  </Button>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span>
-                        <Button variant="ghost" size="icon" onClick={() => sendSms(r)} disabled={!r.customer?.phone}>
-                          <MessageSquare className={cn('h-4 w-4', !settings.messaging.smsEnabled && 'opacity-50')} />
-                        </Button>
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {settings.messaging.smsEnabled ? 'Queue SMS reminder' : 'SMS sending is switched on later: the reminder is queued'}
-                    </TooltipContent>
-                  </Tooltip>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {more}
-      </div>
+          <div className="overflow-x-auto rounded-lg border bg-card">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Customer</TableHead>
+                  <TableHead>Scooter</TableHead>
+                  <TableHead>Installment</TableHead>
+                  <TableHead>Due date</TableHead>
+                  <TableHead className="text-right">To collect</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visible.map((r) => {
+                  const when = whenText(r);
+                  return (
+                    <TableRow key={r.inst.id}>
+                      <TableCell>
+                        {r.customer ? (
+                          <Link to={`/customers/${r.customer.id}`} className="font-semibold hover:underline">
+                            {r.customer.name}
+                          </Link>
+                        ) : (
+                          '-'
+                        )}
+                        <div className="text-sm text-muted-foreground">{r.customer?.phone}</div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="max-w-[240px] truncate">{r.model}</div>
+                        <Link to={`/sales/${r.sale.id}`} className="text-sm text-muted-foreground hover:text-primary hover:underline">
+                          Sale {r.sale.number}
+                        </Link>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {r.inst.seq} of {r.sale.plan?.count}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <div>{fmtDate(r.inst.dueDate)}</div>
+                        <div className={cn('text-sm', when.cls)}>{when.text}</div>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-right">
+                        <div className="text-base font-bold tabular-nums">{rs(r.fin.remaining)}</div>
+                        {(r.inst.lateFee || 0) > 0 && <div className="text-sm text-destructive">incl. late fee {rs(r.inst.lateFee || 0)}</div>}
+                        {r.fin.isPartial && <div className="text-sm text-muted-foreground">part paid</div>}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-right">
+                        <div className="flex justify-end gap-1.5">
+                          {can.receivePayments && (
+                            <Button onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })}>
+                              <HandCoins className="h-4 w-4" /> Collect
+                            </Button>
+                          )}
+                          <Button variant="outline" title="Send a WhatsApp reminder" onClick={() => sendWhatsApp(r)} disabled={!r.customer?.phone}>
+                            <MessageCircle className="h-4 w-4" /> Remind
+                          </Button>
+                          {settings.messaging.smsEnabled && (
+                            <Button variant="ghost" size="icon" title="Queue an SMS reminder" onClick={() => sendSms(r)} disabled={!r.customer?.phone}>
+                              <MessageSquare className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+            {more}
+          </div>
         )}
       </ShowMore>
     );
 
-  const printButton = (title: string, rows: InstRow[]) => (
-    <div className="mb-3 flex justify-end">
+  const listHeader = (text: string, title: string, rows: InstRow[]) => (
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <p className="text-[15px] text-muted-foreground">{text}</p>
       <Button variant="outline" size="sm" disabled={!rows.length} onClick={() => printList(title, rows)}>
-        <Printer className="mr-1.5 h-4 w-4" /> Print list
+        <Printer className="h-4 w-4" /> Print list
       </Button>
     </div>
   );
 
   return (
     <Page>
-      <PageHeader title="Installments & recovery" icon={<CalendarClock className="h-5 w-5" />} />
+      <PageHeader title="Installments" icon={<CalendarClock className="h-5 w-5" />} />
 
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Due today" value={dueToday.length} hint={rs(sum(dueToday))} tone={dueToday.length ? 'warn' : undefined} icon={<CalendarDays className="h-4 w-4" />} onClick={() => setTab('today')} />
-        <StatTile label="Overdue" value={overdue.length} hint={rs(sum(overdue))} tone={overdue.length ? 'bad' : undefined} icon={<AlertTriangle className="h-4 w-4" />} onClick={() => setTab('overdue')} />
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile label="Late" value={rs(sum(overdue))} hint={`${overdue.length} installment${overdue.length === 1 ? '' : 's'}`} tone={overdue.length ? 'bad' : undefined} icon={<AlertTriangle className="h-4 w-4" />} onClick={() => setTab('now')} />
+        <StatTile label="Due today" value={rs(sum(dueToday))} hint={`${dueToday.length} installment${dueToday.length === 1 ? '' : 's'}`} tone={dueToday.length ? 'warn' : undefined} icon={<CalendarDays className="h-4 w-4" />} onClick={() => setTab('now')} />
         <StatTile label="Collected this month" value={rs(collectedThisMonth)} tone="good" icon={<Wallet className="h-4 w-4" />} />
-        <StatTile label="Active plans" value={activePlans} onClick={() => setTab('plans')} />
       </div>
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="mb-4 flex h-auto flex-wrap">
-          <TabsTrigger value="today">Due today ({dueToday.length})</TabsTrigger>
-          <TabsTrigger value="overdue">Overdue ({overdue.length})</TabsTrigger>
-          <TabsTrigger value="week">This week's recovery ({week.length})</TabsTrigger>
-          <TabsTrigger value="upcoming">Upcoming ({upcoming.length})</TabsTrigger>
-          <TabsTrigger value="promised">Promised dates ({promised.length})</TabsTrigger>
+          <TabsTrigger value="now">Collect now ({now.length})</TabsTrigger>
+          <TabsTrigger value="week">This week ({week.length})</TabsTrigger>
+          <TabsTrigger value="upcoming">Coming up ({upcoming.length})</TabsTrigger>
+          {(promised.length > 0 || tab === 'promised') && <TabsTrigger value="promised">Promised to pay ({promised.length})</TabsTrigger>}
           <TabsTrigger value="plans">All plans ({plans.length})</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="today">
-          {printButton('Installments due today', dueToday)}
-          {instTable(dueToday, 'Nothing due today')}
-        </TabsContent>
-        <TabsContent value="overdue">
-          {printButton('Overdue installments', overdue)}
-          {instTable(overdue, 'No overdue installments')}
+        <TabsContent value="now">
+          {listHeader('Late ones first.', 'Installments to collect', now)}
+          {instTable(now, 'Nothing to collect today', 'No installment is late or due today.')}
         </TabsContent>
         <TabsContent value="week">
-          {printButton(`Recovery list: overdue and due by ${fmtDate(weekEnd)}`, week)}
-          {instTable(week, 'Nothing to recover this week')}
+          {listHeader(`Due up to ${fmtDate(weekEnd)}, late ones first.`, `Recovery list: late and due by ${fmtDate(weekEnd)}`, week)}
+          {instTable(week, 'Nothing to collect this week')}
         </TabsContent>
         <TabsContent value="upcoming">
-          <p className="mb-3 text-sm text-muted-foreground">The next installment of every plan that is not due yet.</p>
           {instTable(upcoming, 'No upcoming installments')}
         </TabsContent>
 
         <TabsContent value="promised">
           {promised.length === 0 ? (
-            <EmptyState title="No promised payments" text="Partial-payment sales with a promised date for the balance appear here." />
+            <EmptyState title="No promised payments" />
           ) : (
             <div className="overflow-x-auto rounded-lg border bg-card">
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Customer</TableHead>
-                    <TableHead>Sale</TableHead>
                     <TableHead>Scooter</TableHead>
                     <TableHead>Promised date</TableHead>
-                    <TableHead className="text-right">Balance</TableHead>
+                    <TableHead className="text-right">To collect</TableHead>
                     <TableHead />
                   </TableRow>
                 </TableHeader>
@@ -338,45 +354,46 @@ export default function Installments() {
                       <TableRow key={r.sale.id}>
                         <TableCell>
                           {r.customer ? (
-                            <Link to={`/customers/${r.customer.id}`} className="font-medium hover:underline">
+                            <Link to={`/customers/${r.customer.id}`} className="font-semibold hover:underline">
                               {r.customer.name}
                             </Link>
                           ) : (
                             '-'
                           )}
-                          <div className="text-xs text-muted-foreground">{r.customer?.phone}</div>
+                          <div className="text-sm text-muted-foreground">{r.customer?.phone}</div>
                         </TableCell>
                         <TableCell>
-                          <Link to={`/sales/${r.sale.id}`} className="font-mono text-xs hover:underline">
-                            {r.sale.number}
+                          <div className="max-w-[240px] truncate">{r.model}</div>
+                          <Link to={`/sales/${r.sale.id}`} className="text-sm text-muted-foreground hover:text-primary hover:underline">
+                            Sale {r.sale.number}
                           </Link>
                         </TableCell>
-                        <TableCell className="max-w-[240px] truncate text-xs">{r.scooter}</TableCell>
-                        <TableCell className={cn('whitespace-nowrap', late && 'font-medium text-destructive')}>
-                          {fmtDate(r.sale.promisedDate)}
-                          {late && ' (passed)'}
+                        <TableCell className="whitespace-nowrap">
+                          <div>{fmtDate(r.sale.promisedDate)}</div>
+                          {late && <div className="text-sm font-semibold text-destructive">Date passed</div>}
                         </TableCell>
-                        <TableCell className="text-right font-semibold tabular-nums">{rs(r.fin.balance)}</TableCell>
+                        <TableCell className="text-right text-base font-bold tabular-nums">{rs(r.fin.balance)}</TableCell>
                         <TableCell className="whitespace-nowrap text-right">
-                          {can.receivePayments && (
-                            <Button size="sm" className="mr-1" onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })}>
-                              Collect
+                          <div className="flex justify-end gap-1.5">
+                            {can.receivePayments && (
+                              <Button onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })}>
+                                <HandCoins className="h-4 w-4" /> Collect
+                              </Button>
+                            )}
+                            <Button
+                              variant="outline"
+                              title="Send a WhatsApp reminder"
+                              disabled={!r.customer?.phone}
+                              onClick={() => {
+                                if (!r.customer?.phone) return;
+                                const text = `Dear ${r.customer.name}, the balance of ${rs(r.fin.balance)} for ${r.model} (${r.sale.number}) was promised for ${fmtDate(r.sale.promisedDate)}. Please clear it. - ${settings.storeName}`;
+                                openWhatsApp(r.customer.phone, text);
+                                void logMessage({ channel: 'whatsapp', recipient: r.customer.phone, customerId: r.customer.id, text, status: 'opened', relatedType: 'sale', relatedId: r.sale.id });
+                              }}
+                            >
+                              <MessageCircle className="h-4 w-4" /> Remind
                             </Button>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            title="WhatsApp reminder"
-                            disabled={!r.customer?.phone}
-                            onClick={() => {
-                              if (!r.customer?.phone) return;
-                              const text = `Dear ${r.customer.name}, the balance of ${rs(r.fin.balance)} for ${r.model} (${r.sale.number}) was promised for ${fmtDate(r.sale.promisedDate)}. Please clear it. - ${settings.storeName}`;
-                              openWhatsApp(r.customer.phone, text);
-                              void logMessage({ channel: 'whatsapp', recipient: r.customer.phone, customerId: r.customer.id, text, status: 'opened', relatedType: 'sale', relatedId: r.sale.id });
-                            }}
-                          >
-                            <MessageCircle className="h-4 w-4" />
-                          </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -389,61 +406,67 @@ export default function Installments() {
 
         <TabsContent value="plans">
           {plans.length === 0 ? (
-            <EmptyState title="No installment plans yet" text="Plans are set up on the sale screen with the Installment plan payment mode." />
+            <EmptyState title="No installment plans yet" />
           ) : (
             <div className="overflow-x-auto rounded-lg border bg-card">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Sale</TableHead>
                     <TableHead>Customer</TableHead>
                     <TableHead>Scooter</TableHead>
                     <TableHead>Plan</TableHead>
                     <TableHead className="text-center">Paid</TableHead>
-                    <TableHead className="text-right">Collected</TableHead>
-                    <TableHead className="text-right">Balance</TableHead>
+                    <TableHead className="text-right">Still to pay</TableHead>
                     <TableHead>Next due</TableHead>
-                    <TableHead>Status</TableHead>
+                    <TableHead />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {plans.map((p) => {
                     const plan = p.sale.plan!;
                     const lastDue = addPeriods(plan.firstDueDate, plan.count - 1, plan.frequency);
+                    const owes = p.fin.balance > 0.5 && p.sale.status !== 'returned';
                     return (
                       <TableRow key={p.sale.id}>
                         <TableCell>
-                          <Link to={`/sales/${p.sale.id}`} className="font-mono text-xs hover:underline">
-                            {p.sale.number}
-                          </Link>
-                        </TableCell>
-                        <TableCell>
                           {p.customer ? (
-                            <Link to={`/customers/${p.customer.id}`} className="hover:underline">
+                            <Link to={`/customers/${p.customer.id}`} className="font-semibold hover:underline">
                               {p.customer.name}
                             </Link>
                           ) : (
                             '-'
                           )}
+                          <div>
+                            <Link to={`/sales/${p.sale.id}`} className="text-sm text-muted-foreground hover:text-primary hover:underline">
+                              Sale {p.sale.number}
+                            </Link>
+                          </div>
                         </TableCell>
-                        <TableCell className="max-w-[200px] truncate text-xs">{p.scooter}</TableCell>
-                        <TableCell className="whitespace-nowrap text-xs">
-                          {plan.count} × {rs(plan.installmentAmount)} {plan.frequency}
-                          <div className="text-muted-foreground">
+                        <TableCell>
+                          <div className="max-w-[220px] truncate">{p.model}</div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {plan.count} × {rs(plan.installmentAmount)} {plan.frequency === 'weekly' ? 'weekly' : 'monthly'}
+                          <div className="text-sm text-muted-foreground">
                             {fmtDate(plan.firstDueDate)} → {fmtDate(lastDue)}
                           </div>
                         </TableCell>
-                        <TableCell className="text-center tabular-nums">
-                          {p.paidCount}/{p.count}
+                        <TableCell className="whitespace-nowrap text-center tabular-nums">
+                          {p.paidCount} of {p.count}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">{rs(p.fin.paid)}</TableCell>
-                        <TableCell className={cn('text-right font-semibold tabular-nums', p.fin.balance > 0.5 && 'text-destructive')}>{rs(p.fin.balance)}</TableCell>
-                        <TableCell className="whitespace-nowrap text-xs">
+                        <TableCell className={cn('text-right font-bold tabular-nums', owes && 'text-destructive')}>{rs(p.fin.balance)}</TableCell>
+                        <TableCell className="whitespace-nowrap">
                           {p.next ? fmtDate(p.next.dueDate) : '-'}
-                          {p.overdueCount > 0 && <div className="text-destructive">{p.overdueCount} overdue</div>}
+                          {p.overdueCount > 0 && <div className="text-sm font-semibold text-destructive">{p.overdueCount} late</div>}
                         </TableCell>
-                        <TableCell>
-                          <SaleStatusBadge status={p.fin.status} />
+                        <TableCell className="whitespace-nowrap text-right">
+                          {owes && can.receivePayments ? (
+                            <Button size="sm" onClick={() => setCollect({ customerId: p.sale.customerId, saleId: p.sale.id })}>
+                              <HandCoins className="h-4 w-4" /> Collect
+                            </Button>
+                          ) : (
+                            <SaleStatusBadge status={p.fin.status} />
+                          )}
                         </TableCell>
                       </TableRow>
                     );

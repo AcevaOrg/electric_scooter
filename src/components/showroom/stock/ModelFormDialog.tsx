@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
@@ -114,9 +114,6 @@ export function ModelFormDialog({
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{model ? `Edit ${model.brand} ${model.name}` : saved ? 'Model added' : 'New scooter model'}</DialogTitle>
-          <DialogDescription>
-            {saved ? 'Add 1-5 photos now, or later from the model list.' : 'Specs are entered once per model. Each scooter only needs its numbers at stock-in.'}
-          </DialogDescription>
         </DialogHeader>
 
         {!saved && (
@@ -271,7 +268,7 @@ export function ModelFormDialog({
               <Field label="Active">
                 <div className="flex h-10 items-center gap-2">
                   <Switch checked={form.isActive !== false} onCheckedChange={(v) => set({ isActive: v })} />
-                  <span className="text-sm text-muted-foreground">{form.isActive !== false ? 'Shown at stock-in' : 'Hidden'}</span>
+                  <span className="text-sm text-muted-foreground">{form.isActive !== false ? 'Shown when adding stock' : 'Hidden'}</span>
                 </div>
               </Field>
               <Field label="Notes" className="sm:col-span-3">

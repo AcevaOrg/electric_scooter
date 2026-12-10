@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useShowroom } from '@/contexts/useShowroom';
 import { Field, NumberInput } from '@/components/showroom/common';
@@ -38,7 +38,6 @@ export function SupplierQuickDialog({ open, onOpenChange, onSaved }: { open: boo
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>New supplier</DialogTitle>
-          <DialogDescription>More details can be added later on the Suppliers page.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Name" required>
@@ -56,7 +55,7 @@ export function SupplierQuickDialog({ open, onOpenChange, onSaved }: { open: boo
           <Field label="Address" className="sm:col-span-2">
             <Input value={form.address || ''} onChange={(e) => set({ address: e.target.value })} />
           </Field>
-          <Field label="Opening balance (we owe them at go-live)">
+          <Field label="Old balance (we owe them)">
             <NumberInput value={form.openingBalance ?? 0} onChange={(n) => set({ openingBalance: n })} />
           </Field>
         </div>

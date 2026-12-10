@@ -12,6 +12,8 @@ import { UnitStatusBadge } from './common';
 /**
  * Scan (QR sticker or barcode scanner types the chassis number + Enter) or type a chassis/motor
  * number. Exact match on Enter picks the scooter; typing shows matching scooters to click.
+ * With `browse`, clicking the empty box lists every scooter that can be picked, so staff can
+ * choose from the list without typing anything.
  */
 export function UnitScanInput({
   onSelect,
@@ -21,6 +23,7 @@ export function UnitScanInput({
   autoFocus,
   className,
   excludeIds = [],
+  browse,
 }: {
   onSelect: (u: ScooterUnit) => void;
   statuses?: UnitStatus[];
@@ -29,6 +32,7 @@ export function UnitScanInput({
   autoFocus?: boolean;
   className?: string;
   excludeIds?: string[];
+  browse?: boolean;
 }) {
   const { data, derived } = useShowroom();
   const [q, setQ] = useState('');
@@ -39,7 +43,17 @@ export function UnitScanInput({
 
   const matches = useMemo(() => {
     const t = normSerial(q);
-    if (t.length < 2) return [];
+    if (t.length < 2) {
+      if (!browse || t.length) return [];
+      const label = (u: ScooterUnit) => {
+        const m = derived.modelById.get(u.modelId);
+        return m ? `${m.brand} ${m.name}` : '';
+      };
+      return data.units
+        .filter((u) => !u.isDeleted && allowed(u))
+        .sort((a, b) => label(a).localeCompare(label(b)) || a.color.localeCompare(b.color) || a.chassisNo.localeCompare(b.chassisNo))
+        .slice(0, 80);
+    }
     return data.units
       .filter((u) => !u.isDeleted && allowed(u))
       .filter((u) => {
@@ -54,7 +68,7 @@ export function UnitScanInput({
       })
       .slice(0, 12);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, data.units, derived, statuses.join(','), modelId, excludeIds.join(',')]);
+  }, [q, data.units, derived, statuses.join(','), modelId, excludeIds.join(','), browse]);
 
   const pick = (u: ScooterUnit) => {
     onSelect(u);
@@ -97,7 +111,10 @@ export function UnitScanInput({
         }}
       />
       {focused && matches.length > 0 && (
-        <div className="absolute z-50 mt-1 max-h-80 w-full overflow-auto rounded-md border bg-popover p-1 shadow-lg">
+        <div className="absolute z-50 mt-1 max-h-96 w-full overflow-auto rounded-lg border bg-popover p-1 shadow-lg">
+          {browse && !q.trim() && (
+            <p className="px-2 pb-1 pt-1.5 text-[13px] font-medium text-muted-foreground">Click a scooter, or type its chassis / motor number</p>
+          )}
           {matches.map((u) => {
             const m = derived.modelById.get(u.modelId);
             return (
@@ -106,19 +123,19 @@ export function UnitScanInput({
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(u)}
-                className="flex w-full items-center justify-between gap-3 rounded px-2 py-1.5 text-left text-sm hover:bg-accent"
+                className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-sm hover:bg-accent"
               >
                 <div className="min-w-0">
                   <div className="truncate font-medium">
                     {m ? `${m.brand} ${m.name}` : 'Scooter'} · {u.color}
                     {u.condition === 'used' && <span className="text-warning"> · used</span>}
                   </div>
-                  <div className="truncate font-mono text-xs text-muted-foreground">
-                    CH {u.chassisNo} · MT {u.motorNo}
+                  <div className="truncate text-xs text-muted-foreground">
+                    Chassis <span className="font-mono">{u.chassisNo}</span> · Motor <span className="font-mono">{u.motorNo}</span>
                   </div>
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-0.5">
-                  <span className="text-xs tabular-nums">{rs(u.salePrice)}</span>
+                  <span className="text-sm font-semibold tabular-nums">{rs(u.salePrice)}</span>
                   <UnitStatusBadge status={unitStatusOf(u, derived)} />
                 </div>
               </button>

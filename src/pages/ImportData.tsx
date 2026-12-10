@@ -688,10 +688,10 @@ export default function ImportData() {
           New scooters arriving from a supplier are not imported here: use{' '}
           {can.purchase ? (
             <Link to="/purchases/new" className="text-primary underline">
-              Purchases &gt; New stock-in
+              Stock &gt; Add stock
             </Link>
           ) : (
-            'Purchases > New stock-in'
+            'Stock > Add stock'
           )}
           , which can fill its scooter grid from an Excel file and records the supplier invoice.
         </p>

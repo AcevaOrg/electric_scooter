@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Ban, Bike, MessageCircle, MessageSquare, PackageCheck, ReceiptText, RotateCcw, Undo2, Wallet } from 'lucide-react';
+import { ArrowLeft, Ban, Bike, MessageCircle, MessageSquare, MoreHorizontal, PackageCheck, ReceiptText, RotateCcw, Undo2, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -125,7 +126,7 @@ export default function SaleDetail() {
       void logMessage({ channel, recipient: customer.phone, customerId: customer.id, text, status: 'opened', relatedType: 'sale', relatedId: sale.id });
     } else {
       void logMessage({ channel, recipient: customer.phone, customerId: customer.id, text, status: 'queued', relatedType: 'sale', relatedId: sale.id });
-      toast.info(settings.messaging.smsEnabled ? 'SMS queued.' : 'SMS queued. Automatic sending is switched on later in Settings > Messaging.');
+      toast.info(settings.messaging.smsEnabled ? 'SMS queued.' : 'SMS saved in the message log.');
     }
   };
 
@@ -134,7 +135,7 @@ export default function SaleDetail() {
       <div className="mb-2">
         <Button variant="ghost" size="sm" asChild className="-ml-2">
           <Link to="/sales">
-            <ArrowLeft className="mr-1 h-4 w-4" /> Sales
+            <ArrowLeft className="h-4 w-4" /> Back to sales
           </Link>
         </Button>
       </div>
@@ -152,35 +153,49 @@ export default function SaleDetail() {
         actions={
           <>
             {isOpen && can.receivePayments && (fin?.balance || 0) > 0 && (
-              <Button onClick={() => setReceiveOpen(true)}>
-                <Wallet className="mr-1.5 h-4 w-4" /> Receive payment
+              <Button className="bg-emerald-600 text-white hover:bg-emerald-500" onClick={() => setReceiveOpen(true)}>
+                <Wallet className="h-4 w-4" /> Collect payment
               </Button>
             )}
             {status === 'booked' && can.sell && (
               <Button onClick={() => setDeliverOpen(true)}>
-                <PackageCheck className="mr-1.5 h-4 w-4" /> Deliver
+                <PackageCheck className="h-4 w-4" /> Deliver scooter
               </Button>
-            )}
-            {isOpen && (fin?.balance || 0) > 0 && customer?.phone && (
-              <>
-                <Button variant="outline" onClick={() => sendReminder('whatsapp')} title="Send a WhatsApp reminder">
-                  <MessageCircle className="mr-1.5 h-4 w-4" /> Remind
-                </Button>
-                <Button variant="ghost" size="icon" onClick={() => sendReminder('sms')} title="Queue an SMS reminder">
-                  <MessageSquare className="h-4 w-4" />
-                </Button>
-              </>
             )}
             <SaleDocsMenu sale={sale} variant="outline" size="default" />
-            {status === 'booked' && can.cancelBooking && (
-              <Button variant="outline" className="text-destructive" onClick={() => setCancelOpen(true)}>
-                <Ban className="mr-1.5 h-4 w-4" /> Cancel booking
+            {isOpen && (fin?.balance || 0) > 0 && customer?.phone && (
+              <Button variant="outline" onClick={() => sendReminder('whatsapp')} title="Send a WhatsApp reminder">
+                <MessageCircle className="h-4 w-4" /> Remind
               </Button>
             )}
-            {(status === 'open' || status === 'paid') && can.returnSale && (
-              <Button variant="outline" className="text-destructive" onClick={() => setReturnOpen(true)}>
-                <RotateCcw className="mr-1.5 h-4 w-4" /> Return
-              </Button>
+            {/* Rare and serious actions wait behind "More", away from everyday buttons. */}
+            {((status === 'booked' && can.cancelBooking) ||
+              ((status === 'open' || status === 'paid') && can.returnSale) ||
+              (isOpen && (fin?.balance || 0) > 0 && customer?.phone && settings.messaging.smsEnabled)) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost">
+                    <MoreHorizontal className="h-4 w-4" /> More
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  {isOpen && (fin?.balance || 0) > 0 && customer?.phone && settings.messaging.smsEnabled && (
+                    <DropdownMenuItem onSelect={() => sendReminder('sms')}>
+                      <MessageSquare className="mr-2 h-4 w-4" /> SMS reminder
+                    </DropdownMenuItem>
+                  )}
+                  {status === 'booked' && can.cancelBooking && (
+                    <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setCancelOpen(true)}>
+                      <Ban className="mr-2 h-4 w-4" /> Cancel booking
+                    </DropdownMenuItem>
+                  )}
+                  {(status === 'open' || status === 'paid') && can.returnSale && (
+                    <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setReturnOpen(true)}>
+                      <RotateCcw className="mr-2 h-4 w-4" /> Customer returns the scooter
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </>
         }
@@ -189,7 +204,7 @@ export default function SaleDetail() {
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         <MiniStat label="Total" value={rs((fin?.total || 0) + (fin?.lateFees || 0))} hint={fin?.lateFees ? `incl. late fees ${rs(fin.lateFees)}` : undefined} />
         <MiniStat label="Paid" value={rs(fin?.paid || 0)} tone="good" />
-        <MiniStat label="Balance" value={rs(fin?.balance || 0)} tone={(fin?.balance || 0) > 0 ? 'bad' : undefined} />
+        <MiniStat label="Still to pay" value={rs(fin?.balance || 0)} tone={(fin?.balance || 0) > 0 ? 'bad' : undefined} />
         <MiniStat
           label={nextInst ? `Next: installment ${nextInst.seq}` : sale.promisedDate ? 'Promised date' : 'Status'}
           value={nextInst ? rs(derived.instFin.get(nextInst.id)?.remaining || 0) : sale.promisedDate ? fmtDate(sale.promisedDate) : status === 'paid' ? 'Paid in full' : SALE_STATUS_LABEL[status]}
@@ -211,7 +226,7 @@ export default function SaleDetail() {
         </Card>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
@@ -368,7 +383,7 @@ export default function SaleDetail() {
                     </TableBody>
                   </Table>
                 </div>
-                {(plan.guarantor || plan.chequeNumbers?.length) && (
+                {(!!plan.guarantor || !!plan.chequeNumbers?.length) && (
                   <div className="space-y-3 rounded-lg border p-3">
                     {plan.guarantor && (
                       <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm md:grid-cols-3">

@@ -60,7 +60,7 @@ export function LedgerStatement({ book, ownerId, partyName }: { book: Exclude<Le
   const totalCredit = round2(rows.reduce((t, r) => t + r.credit, 0));
   const isCustomer = book === 'customer';
   const balanceText = (b: number) =>
-    Math.abs(b) < 0.5 ? 'Nil' : isCustomer ? (b > 0 ? `${rs(b)} due` : `${rs(-b)} credit`) : b > 0 ? `${rs(b)} payable` : `${rs(-b)} receivable`;
+    Math.abs(b) < 0.5 ? 'Nil' : isCustomer ? (b > 0 ? `${rs(b)} due` : `${rs(-b)} credit`) : b > 0 ? `we owe ${rs(b)}` : `they owe us ${rs(-b)}`;
 
   const columns: ReportColumn<StatementRow>[] = [
     { header: 'Date', value: (r) => r.day, format: 'date' },
@@ -132,7 +132,7 @@ export function LedgerStatement({ book, ownerId, partyName }: { book: Exclude<Le
         </div>
       </div>
       {rows.length === 0 ? (
-        <EmptyState title="No ledger entries" text="Sales, purchases, payments and returns appear here with a running balance." />
+        <EmptyState title="No ledger entries" />
       ) : (
         <div className="overflow-x-auto rounded-lg border">
           <Table>
@@ -305,7 +305,6 @@ export function SupplierFormDialog({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>{supplier ? 'Edit supplier' : 'New supplier'}</DialogTitle>
-          <DialogDescription>Scooters only enter stock on a supplier's purchase invoice.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Name" required>
@@ -323,7 +322,7 @@ export function SupplierFormDialog({
           <Field label="Address" className="sm:col-span-2">
             <Textarea value={form.address || ''} onChange={(e) => set({ address: e.target.value })} rows={2} />
           </Field>
-          <Field label="Opening balance (we owe them at go-live)" hint="+ we owe them · − they owe us">
+          <Field label="Old balance (we owe them)" hint="+ we owe them · − they owe us">
             <NumberInput value={form.openingBalance ?? 0} onChange={(n) => set({ openingBalance: n })} />
           </Field>
           <Field label="Notes">

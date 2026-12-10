@@ -230,6 +230,6 @@ notify pgrst, 'reload schema';
 `;
 
 const sql = header + TABLES.map(tableSql).join('\n\n') + '\n' + realtime;
-const outFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SHOWROOM_SETUP.sql');
+const outFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'supabase', 'SHOWROOM_SETUP.sql');
 writeFileSync(outFile, sql);
 console.log(`Wrote ${outFile} (${TABLES.length} tables)`);

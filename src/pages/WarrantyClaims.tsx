@@ -131,7 +131,6 @@ export default function WarrantyClaims() {
         <EmptyState
           icon={<ShieldCheck className="h-8 w-8" />}
           title={view === 'open' ? 'No open warranty claims' : 'No warranty claims yet'}
-          text="When a customer brings a scooter back with a faulty part, register a claim here and follow it until it is handed back."
         />
       ) : (
         <div className="overflow-x-auto rounded-lg border bg-card">
@@ -247,7 +246,7 @@ export default function WarrantyClaims() {
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete claim ${deleting?.number || ''}?`}
-        description="The claim is removed from the list. This is recorded in the activity log."
+        description="The claim is removed from the list."
         confirmText="Delete"
         destructive
         onConfirm={async () => {
@@ -385,7 +384,6 @@ function NewClaimDialog({ open, presetUnitId, onOpenChange }: { open: boolean; p
       <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>New warranty claim</DialogTitle>
-          <DialogDescription>For a scooter (or a part of it, like the battery) or for a spare part sold over the counter.</DialogDescription>
         </DialogHeader>
         <ToggleGroup type="single" value={kind} onValueChange={(v) => v && switchKind(v as 'unit' | 'part')} variant="outline" size="sm" className="justify-start">
           <ToggleGroupItem value="unit">Scooter / its parts</ToggleGroupItem>
@@ -417,7 +415,7 @@ function NewClaimDialog({ open, presetUnitId, onOpenChange }: { open: boolean; p
                 })}
               </Field>
             ) : (
-              <Field label="Sale, customer, part name or barcode" className="sm:col-span-2" hint="Finds the part on the sale it was sold on.">
+              <Field label="Sale, customer, part name or barcode" className="sm:col-span-2">
                 <Input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. S-00012, Ali, charger" />
                 {search.trim() && partMatches.length === 0 && <p className="mt-1 text-xs text-muted-foreground">No sold spare part matches.</p>}
                 {partMatches.map((m) => (

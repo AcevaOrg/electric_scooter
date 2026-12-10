@@ -21,8 +21,8 @@ export function PageHeader({ title, subtitle, actions, icon }: { title: string; 
           </div>
         )}
         <div className="min-w-0">
-          <h1 className="truncate text-[22px] font-semibold leading-tight tracking-tight text-foreground">{title}</h1>
-          {subtitle && <div className="mt-0.5 text-[13.5px] text-muted-foreground">{subtitle}</div>}
+          <h1 className="truncate text-2xl font-bold leading-tight tracking-tight text-foreground">{title}</h1>
+          {subtitle && <div className="mt-0.5 text-[15px] text-muted-foreground">{subtitle}</div>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -40,8 +40,8 @@ export function SectionHeader({ title, description, actions }: { title: ReactNod
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
-        {description && <p className="mt-0.5 text-[13px] text-muted-foreground">{description}</p>}
+        <h2 className="text-base font-semibold tracking-tight">{title}</h2>
+        {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -79,15 +79,15 @@ export function StatTile({
     >
       <CardContent className="p-5">
         <div className="flex items-start justify-between gap-3">
-          <p className="text-[12.5px] font-medium text-muted-foreground">{label}</p>
+          <p className="text-[14px] font-medium text-muted-foreground">{label}</p>
           {icon && (
             <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg [&_svg]:h-4 [&_svg]:w-4', tone ? t.icon : 'bg-primary/10 text-primary')}>
               {icon}
             </span>
           )}
         </div>
-        <p className={cn('mt-2 text-[26px] font-semibold leading-none tracking-tight tabular-nums', t.value)}>{value}</p>
-        {hint && <div className="mt-2 text-[12px] text-muted-foreground">{hint}</div>}
+        <p className={cn('mt-2 text-[28px] font-bold leading-none tracking-tight tabular-nums', t.value)}>{value}</p>
+        {hint && <div className="mt-2 text-[13px] text-muted-foreground">{hint}</div>}
       </CardContent>
     </Card>
   );
@@ -209,7 +209,7 @@ export const inBranch = (rowBranch: string | undefined, filter: string) => filte
 export function Field({ label, children, hint, className, required }: { label: string; children: ReactNode; hint?: ReactNode; className?: string; required?: boolean }) {
   return (
     <div className={cn('space-y-1.5', className)}>
-      <Label className="text-[12.5px] font-medium text-foreground/80">
+      <Label className="text-[14px] font-medium text-foreground/85">
         {label}
         {required && <span className="text-destructive"> *</span>}
       </Label>
@@ -262,8 +262,8 @@ export function EmptyState({ icon, title, text, action }: { icon?: ReactNode; ti
       {icon && (
         <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-muted text-muted-foreground [&_svg]:h-6 [&_svg]:w-6">{icon}</div>
       )}
-      <p className="text-[15px] font-semibold">{title}</p>
-      {text && <p className="mt-1 max-w-md text-[13.5px] text-muted-foreground">{text}</p>}
+      <p className="text-base font-semibold">{title}</p>
+      {text && <p className="mt-1 max-w-md text-sm text-muted-foreground">{text}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );

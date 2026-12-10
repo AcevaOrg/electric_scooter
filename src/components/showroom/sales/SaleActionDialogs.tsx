@@ -134,8 +134,8 @@ export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale;
                   statuses={['in_stock']}
                   modelId={modelId}
                   onSelect={(u) => setPickedUnitId(u.id)}
-                  autoFocus
-                  placeholder={`Scan a ${model ? `${model.brand} ${model.name}` : 'scooter'} in stock`}
+                  browse
+                  placeholder={`Click to choose a ${model ? `${model.brand} ${model.name}` : 'scooter'} in stock, or scan it`}
                 />
                 {sale.bookingColor && <p className="text-xs text-muted-foreground">Booked colour: {sale.bookingColor}</p>}
                 {bookedUnit && (

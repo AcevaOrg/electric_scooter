@@ -1,8 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-// The only thing the web app can ask the desktop shell to do about printing:
-// list installed printers, and send finished ESC/POS bytes to one of them.
-contextBridge.exposeInMainWorld('posPrinter', {
-  list: () => ipcRenderer.invoke('printer:list'),
-  print: (printerName, bytes) => ipcRenderer.invoke('printer:print', printerName, bytes),
+// Backups of the data kept on this computer: status, write today's file, open or change the folder.
+contextBridge.exposeInMainWorld('posBackup', {
+  status: () => ipcRenderer.invoke('backup:status'),
+  save: (day, text) => ipcRenderer.invoke('backup:save', day, text),
+  openFolder: () => ipcRenderer.invoke('backup:open'),
+  chooseFolder: () => ipcRenderer.invoke('backup:choose'),
 });

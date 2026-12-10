@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Bike, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
@@ -159,9 +159,6 @@ export function ExpenseFormDialog({ open, onOpenChange, expense }: { open: boole
       <DialogContent className="max-h-[92vh] max-w-xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{expense ? `Edit expense ${expense.number}` : saved ? `Expense ${saved.number} saved` : 'Add expense'}</DialogTitle>
-          <DialogDescription>
-            {saved ? 'Add a photo of the bill or receipt if you have one.' : 'Say where the money came from, so the cash book and profit stay correct.'}
-          </DialogDescription>
         </DialogHeader>
         {!saved && (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -180,7 +177,7 @@ export function ExpenseFormDialog({ open, onOpenChange, expense }: { open: boole
             <Field
               label="Linked scooter (optional)"
               className="sm:col-span-2"
-              hint="For a repair or transport cost of one scooter: the amount is added to that scooter's cost, so its profit stays true."
+              hint="Only for the cost of one scooter, e.g. its repair."
             >
               {unit ? (
                 <div className="flex items-center justify-between rounded-md border bg-muted/40 px-3 py-2 text-sm">
@@ -257,7 +254,6 @@ export function RecurringFormDialog({
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{item ? 'Edit recurring expense' : 'New recurring expense'}</DialogTitle>
-          <DialogDescription>A reminder each month. It is posted only when someone clicks "Post now".</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Category" required>
@@ -326,7 +322,6 @@ export function PostRecurringDialog({ item, onOpenChange }: { item: RecurringExp
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Post {item?.category}</DialogTitle>
-          <DialogDescription>Saves this month's expense. Change the amount if it is different this time.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
           <Field label="Amount (Rs)" required>

@@ -16,7 +16,6 @@ dist-ssr
 # Environment and secrets
 .env
 .env.*
-!.env.example
 *.pem
 *.key
 *.crt
@@ -54,5 +53,6 @@ ehthumbs.db
 *.sln
 *.sw?
 
-# Local credential notes
-mysupabase pass
+
+# Client documents stay on this PC (the repository is public)
+docs/Feature-Spec.pdf

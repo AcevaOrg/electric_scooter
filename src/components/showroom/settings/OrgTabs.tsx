@@ -16,6 +16,7 @@ import { ROLE_LABEL } from '@/lib/showroom/permissions';
 import { rs } from '@/lib/showroom/format';
 import { cn } from '@/lib/utils';
 import type { Account, AccountType, Branch, Role } from '@/types/showroom';
+import { RecoveryKeyBox } from '@/components/auth/LocalAuthForms';
 import { ConfirmDialog } from './ConfirmDialog';
 
 const TYPE_LABEL: Record<AccountType, string> = { cash: 'Cash', bank: 'Bank', wallet: 'Mobile wallet' };
@@ -47,7 +48,6 @@ function AccountDialog({ open, onOpenChange, account }: { open: boolean; onOpenC
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{account ? `Edit ${account.name}` : 'New account'}</DialogTitle>
-          <DialogDescription>Where money is kept. Every receipt, payment and expense says which account it used.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Name" required>
@@ -318,7 +318,6 @@ function NewUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>New user</DialogTitle>
-          <DialogDescription>The user signs in with this email and password.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Full name" required>
@@ -416,6 +415,48 @@ function PasswordDialog({ email, onOpenChange }: { email: string | null; onOpenC
   );
 }
 
+/** This computer only: a new recovery key for a forgotten owner password (the old one stops working). */
+function RecoveryKeyCard() {
+  const { newRecoveryKey } = useAuth();
+  const [shown, setShown] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <KeyRound className="h-4 w-4" /> Recovery key
+        </CardTitle>
+        <CardDescription>
+          Sets a new owner password if it is forgotten. A new key stops the old one working.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {shown ? (
+          <div className="space-y-2">
+            <RecoveryKeyBox recoveryKey={shown} />
+            <p className="text-sm text-muted-foreground">Write it down now. It is not shown again.</p>
+          </div>
+        ) : (
+          <Button variant="outline" onClick={() => setAsking(true)}>
+            <KeyRound className="mr-1.5 h-4 w-4" /> Make a new recovery key
+          </Button>
+        )}
+      </CardContent>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title="Make a new recovery key?"
+        description="The key written down before stops working."
+        confirmText="Make new key"
+        onConfirm={async () => {
+          const key = await newRecoveryKey();
+          if (key) setShown(key);
+        }}
+      />
+    </Card>
+  );
+}
+
 export function UsersTab() {
   const { user, getUsers, deleteUser, setUserRole, setUserBranch } = useAuth();
   const { branches } = useShowroom();
@@ -432,11 +473,9 @@ export function UsersTab() {
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
           <div>
             <CardTitle className="text-lg">Users</CardTitle>
-            <CardDescription>
-              {sync.mode === 'local'
-                ? 'Saved on this device only (cloud not connected).'
-                : 'Staff sign-ins. Adding and changing users needs internet and the "manage-users" Edge Function deployed in Supabase (see README).'}
-            </CardDescription>
+            {sync.mode !== 'local' && (
+              <CardDescription>Adding and changing users needs internet and the "manage-users" Edge Function in Supabase.</CardDescription>
+            )}
           </div>
           <Button size="sm" onClick={() => setAdding(true)}>
             <UserPlus className="mr-1.5 h-4 w-4" /> New user
@@ -532,6 +571,7 @@ export function UsersTab() {
           ))}
         </CardContent>
       </Card>
+      {sync.mode === 'local' && <RecoveryKeyCard />}
       <NewUserDialog open={adding} onOpenChange={setAdding} />
       <PasswordDialog email={passwordFor} onOpenChange={(o) => !o && setPasswordFor(null)} />
       <ConfirmDialog

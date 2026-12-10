@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Search, UserPlus, Users, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,7 +20,12 @@ export default function Customers() {
   const { data, derived } = useShowroom();
   const navigate = useNavigate();
   const [q, setQ] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
+  const [params] = useSearchParams();
+  // The home screen links to ?filter=owe ("Customers owe us").
+  const [filter, setFilter] = useState<Filter>(() => {
+    const f = params.get('filter');
+    return f === 'owe' || f === 'credit' || f === 'overdue' ? f : 'all';
+  });
   const [adding, setAdding] = useState(false);
 
   const rows = useMemo(() => {
@@ -93,22 +98,21 @@ export default function Customers() {
         icon={<Users className="h-5 w-5" />}
         actions={
           <Button onClick={() => setAdding(true)}>
-            <UserPlus className="mr-2 h-4 w-4" /> New customer
+            <UserPlus className="h-4 w-4" /> New customer
           </Button>
         }
       />
 
-      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Customers" value={rows.length} icon={<Users className="h-4 w-4" />} />
-        <StatTile label="Total receivable" value={rs(stats.receivable)} tone="bad" icon={<Wallet className="h-4 w-4" />} onClick={() => setFilter('owe')} />
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile label="Customers" value={rows.length} icon={<Users className="h-4 w-4" />} onClick={() => setFilter('all')} />
+        <StatTile label="Customers owe us" value={rs(stats.receivable)} tone="bad" icon={<Wallet className="h-4 w-4" />} onClick={() => setFilter('owe')} />
         <StatTile
-          label="With overdue installments"
+          label="With late installments"
           value={stats.overdue}
           tone={stats.overdue ? 'bad' : undefined}
           icon={<AlertTriangle className="h-4 w-4" />}
           onClick={() => setFilter('overdue')}
         />
-        <StatTile label="Customer credit (advances)" value={rs(stats.credit)} tone="good" onClick={() => setFilter('credit')} />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -116,11 +120,11 @@ export default function Customers() {
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, phone or CNIC" className="pl-9" />
         </div>
-        <ToggleGroup type="single" value={filter} onValueChange={(v) => v && setFilter(v as Filter)} variant="outline" size="sm">
+        <ToggleGroup type="single" value={filter} onValueChange={(v) => v && setFilter(v as Filter)} variant="outline">
           <ToggleGroupItem value="all">All</ToggleGroupItem>
           <ToggleGroupItem value="owe">Owe money</ToggleGroupItem>
-          <ToggleGroupItem value="credit">Have credit</ToggleGroupItem>
-          <ToggleGroupItem value="overdue">Overdue</ToggleGroupItem>
+          <ToggleGroupItem value="overdue">Late installments</ToggleGroupItem>
+          <ToggleGroupItem value="credit">Have credit{stats.credit > 0.5 ? ` (${rs(stats.credit)})` : ''}</ToggleGroupItem>
         </ToggleGroup>
         <span className="ml-auto text-sm text-muted-foreground">{shown.length} shown</span>
       </div>
@@ -129,7 +133,7 @@ export default function Customers() {
         <EmptyState
           icon={<Users className="h-8 w-8" />}
           title={rows.length ? 'No customer matches' : 'No customers yet'}
-          text={rows.length ? 'Try another name, phone or filter.' : 'Customers are added here or from the sale screen.'}
+          text={rows.length ? 'Try another name, phone or filter.' : undefined}
           action={!rows.length && <Button onClick={() => setAdding(true)}>Add the first customer</Button>}
         />
       ) : (
@@ -141,7 +145,7 @@ export default function Customers() {
                 <TableHead>Phone</TableHead>
                 <TableHead>CNIC</TableHead>
                 <TableHead className="text-center">Scooters</TableHead>
-                <TableHead className="text-right">Balance</TableHead>
+                <TableHead className="text-right">Owes</TableHead>
                 <TableHead>Last payment</TableHead>
               </TableRow>
             </TableHeader>
@@ -162,7 +166,7 @@ export default function Customers() {
                     <span className={cn('font-semibold tabular-nums', balance > 0.5 ? 'text-destructive' : balance < -0.5 ? 'text-success' : 'text-muted-foreground')}>
                       {balance > 0.5 ? rs(balance) : balance < -0.5 ? `${rs(-balance)} credit` : 'Nil'}
                     </span>
-                    {overdue && <div className="text-xs text-destructive">overdue installment</div>}
+                    {overdue && <div className="text-sm font-medium text-destructive">late installment</div>}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{lastPayment ? fmtDate(lastPayment) : '-'}</TableCell>
                 </TableRow>

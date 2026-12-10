@@ -7,6 +7,7 @@ import { Page, PageHeader } from '@/components/showroom/common';
 import { ListsTab, PrintingTab, SalesDefaultsTab, StoreTab } from '@/components/showroom/settings/StoreTabs';
 import { AccountsTab, BranchesTab, UsersTab } from '@/components/showroom/settings/OrgTabs';
 import { DataTab, MessagingTab, MyAccountTab } from '@/components/showroom/settings/SystemTabs';
+import { CLOUD_ENABLED } from '@/data/cloudSync';
 
 const ADMIN_TABS = [
   { id: 'store', label: 'Store', el: <StoreTab /> },
@@ -17,7 +18,7 @@ const ADMIN_TABS = [
   { id: 'branches', label: 'Branches', el: <BranchesTab /> },
   { id: 'users', label: 'Users', el: <UsersTab /> },
   { id: 'messaging', label: 'WhatsApp / SMS', el: <MessagingTab /> },
-  { id: 'data', label: 'Data & sync', el: <DataTab /> },
+  { id: 'data', label: CLOUD_ENABLED ? 'Data & sync' : 'Backup', el: <DataTab /> },
 ];
 
 export default function Settings() {
@@ -37,7 +38,6 @@ export default function Settings() {
     <Page>
       <PageHeader
         title="Settings"
-        subtitle={admin ? undefined : 'Your name and password'}
         icon={<SettingsIcon className="h-5 w-5" />}
       />
       <Tabs value={tab} onValueChange={setTab}>

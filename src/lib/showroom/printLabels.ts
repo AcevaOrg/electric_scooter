@@ -10,7 +10,7 @@ const LABELS = {
   warrantyCard: ['Warranty Card', 'وارنٹی کارڈ'],
   scheduleCard: ['Installment Schedule', 'قسطوں کا شیڈول'],
   certificate: ['Paid in Full Certificate', 'مکمل ادائیگی کا سرٹیفکیٹ'],
-  purchaseInvoice: ['Purchase Invoice (Stock-in)', 'خریداری انوائس'],
+  purchaseInvoice: ['Purchase Invoice', 'خریداری انوائس'],
   warrantyClaim: ['Warranty Claim Slip', 'وارنٹی کلیم سلپ'],
   claimNo: ['Claim No.', 'کلیم نمبر'],
   claimPart: ['Part', 'پرزہ'],
@@ -121,6 +121,12 @@ const LABELS = {
   booking: ['Booking', 'بکنگ'],
   installmentSale: ['Installment sale', 'قسطوں پر فروخت'],
   closedOn: ['Account closed on', 'کھاتہ بند ہونے کی تاریخ'],
+  amountInWords: ['Amount in words', 'رقم الفاظ میں'],
+  receivedFrom: ['Received from', 'وصول از'],
+  paidTo: ['Paid to', 'ادائیگی بنام'],
+  details: ['Details', 'تفصیل'],
+  receiverSignature: ['Receiver signature', 'دستخط وصول کنندہ'],
+  paidBy: ['Paid by', 'ادا کنندہ'],
 } as const;
 
 export type LabelKey = keyof typeof LABELS;

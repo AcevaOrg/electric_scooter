@@ -10,11 +10,10 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useShowroom } from '@/contexts/useShowroom';
 import { Field, NumberInput } from '@/components/showroom/common';
-import { ThermalPrinterSettings } from '@/components/settings/ThermalPrinterSettings';
 import { logoToDataUrl } from '@/lib/showroom/images';
 import { addPeriods, previewPlan } from '@/lib/showroom/installments';
 import { rs, todayStr } from '@/lib/showroom/format';
-import type { InstallmentDefaults, PrintLanguage, PrintPaper, ShowroomSettings } from '@/types/showroom';
+import type { InstallmentDefaults, PrintLanguage, ShowroomSettings } from '@/types/showroom';
 
 function useSave() {
   const { updateSettings } = useShowroom();
@@ -133,11 +132,10 @@ export function StoreTab() {
   );
 }
 
-/** Default paper and language of printouts, and the desktop thermal printer. */
+/** Default language of printouts. Every printout is on A4 paper. */
 export function PrintingTab() {
   const { settings } = useShowroom();
   const { save, busy } = useSave();
-  const [paper, setPaper] = useState<PrintPaper>(settings.printPaper);
   const [lang, setLang] = useState<PrintLanguage>(settings.printLanguage);
   return (
     <div className="space-y-4">
@@ -147,18 +145,6 @@ export function PrintingTab() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Paper">
-              <Select value={paper} onValueChange={(v) => setPaper(v as PrintPaper)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="a4">A4 (laser / inkjet printer)</SelectItem>
-                  <SelectItem value="a5">A5 (half-size sheet)</SelectItem>
-                  <SelectItem value="thermal80">80 mm thermal roll</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
             <Field label="Labels on printouts">
               <Select value={lang} onValueChange={(v) => setLang(v as PrintLanguage)}>
                 <SelectTrigger>
@@ -172,13 +158,12 @@ export function PrintingTab() {
             </Field>
           </div>
           <div className="flex justify-end">
-            <Button onClick={() => void save({ printPaper: paper, printLanguage: lang })} disabled={busy}>
+            <Button onClick={() => void save({ printLanguage: lang })} disabled={busy}>
               <Save className="mr-1.5 h-4 w-4" /> Save
             </Button>
           </div>
         </CardContent>
       </Card>
-      <ThermalPrinterSettings storeName={settings.storeName} />
     </div>
   );
 }
@@ -295,7 +280,7 @@ function ChipList({ listKey, title, hint }: { listKey: ListKey; title: string; h
 
 export function ListsTab() {
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {LISTS.map((l) => (
         <ChipList key={l.key} listKey={l.key} title={l.title} hint={l.hint} />
       ))}
@@ -388,7 +373,7 @@ export function SalesDefaultsTab() {
           </div>
           <div className="rounded-lg border p-3">
             <label className="flex items-center gap-2 text-sm font-medium">
-              <Switch checked={inst.lateFeeEnabled} onCheckedChange={(v) => set({ lateFeeEnabled: v })} /> Charge a late fee on overdue installments
+              <Switch checked={inst.lateFeeEnabled} onCheckedChange={(v) => set({ lateFeeEnabled: v })} /> Charge a late fee on late installments
             </label>
             {inst.lateFeeEnabled && (
               <div className="mt-3 grid gap-3 sm:grid-cols-3">
@@ -411,7 +396,7 @@ export function SalesDefaultsTab() {
                 </Field>
               </div>
             )}
-            <p className="mt-2 text-xs text-muted-foreground">Charged once per overdue installment. Off by default, as agreed with the client.</p>
+            <p className="mt-2 text-xs text-muted-foreground">Charged once per late installment.</p>
           </div>
           <p className="text-sm text-muted-foreground">
             Example on {rs(examplePrice)}: down payment {rs(down)}, then {example.schedule.length} {inst.frequency} installments of{' '}

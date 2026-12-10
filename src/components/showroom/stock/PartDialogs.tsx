@@ -49,7 +49,6 @@ export function PartFormDialog({
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{part ? `Edit ${part.name}` : 'New part / accessory'}</DialogTitle>
-          <DialogDescription>Chargers, batteries, tyres, helmets and other items sold by quantity.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Name" required className="sm:col-span-2">
@@ -141,7 +140,7 @@ export function AdjustStockDialog({ part, onOpenChange }: { part: Part | null; o
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Adjust stock: {part?.name}</DialogTitle>
-          <DialogDescription>In stock now: {have}. Purchases and sales change stock by themselves; use this only for corrections.</DialogDescription>
+          <DialogDescription>In stock now: {have}. Use this only to correct the count.</DialogDescription>
         </DialogHeader>
         <div className="flex gap-2">
           {(['add', 'remove', 'count'] as const).map((m) => (

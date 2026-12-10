@@ -13,6 +13,7 @@ import { allocateReceipt } from '@/lib/showroom/installments';
 import { fmtDate, rs, todayStr } from '@/lib/showroom/format';
 import { fillTemplate, openWhatsApp } from '@/lib/showroom/messaging';
 import { printReceipt } from '@/lib/showroom/print';
+import { cn } from '@/lib/utils';
 import type { Payment, PaymentSplit } from '@/types/showroom';
 import { Field } from './common';
 import { PaymentSplitsEditor, defaultSplit, splitsTotal } from './PaymentSplitsEditor';
@@ -71,12 +72,34 @@ export function ReceivePaymentDialog({
     return (derived.installmentsBySale.get(saleId) || []).find((i) => (derived.instFin.get(i.id)?.remaining || 0) > 0.5);
   }, [saleId, derived]);
 
+  // Ready-made amounts, one tap each: the next installment, everything late or due today, all of it.
+  const quickAmounts = useMemo(() => {
+    const out: Array<{ label: string; amount: number }> = [];
+    const add = (label: string, amount: number) => {
+      const a = Math.round(amount);
+      if (a > 0 && !out.some((q) => q.amount === a)) out.push({ label, amount: a });
+    };
+    if (saleId) {
+      const insts = derived.installmentsBySale.get(saleId) || [];
+      if (nextInstallment) add('Next installment', derived.instFin.get(nextInstallment.id)?.remaining || 0);
+      const dueNow = insts.reduce((t, i) => {
+        const f = derived.instFin.get(i.id);
+        return f && (f.state === 'overdue' || f.state === 'due_today') ? t + f.remaining : t;
+      }, 0);
+      add('All late + due today', dueNow);
+    }
+    add(saleId ? 'Full balance' : 'Everything owed', target);
+    return out;
+  }, [saleId, derived, nextInstallment, target]);
+  const setAmount = (n: number) => setSplits((s) => (s.length ? [{ ...s[0], amount: n }] : [defaultSplit(accounts, n)]));
+
   const [splits, setSplits] = useState<PaymentSplit[]>([]);
   const [note, setNote] = useState('');
   const [date, setDate] = useState(todayStr());
   const [print, setPrint] = useState(true);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Payment | null>(null);
+  const [moreDetails, setMoreDetails] = useState(false);
 
   const [lastOpen, setLastOpen] = useState(false);
   if (open !== lastOpen) {
@@ -87,6 +110,7 @@ export function ReceivePaymentDialog({
       setNote('');
       setDate(todayStr());
       setDone(null);
+      setMoreDetails(false);
     }
   }
 
@@ -115,56 +139,81 @@ export function ReceivePaymentDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{done ? `Receipt ${done.receiptNo}` : 'Receive payment'}</DialogTitle>
-          <DialogDescription>
+          <DialogTitle className="text-xl">{done ? `Payment saved: receipt ${done.receiptNo}` : 'Collect payment'}</DialogTitle>
+          <DialogDescription className="text-[15px]">
             {customer?.name}
-            {sale ? ` · ${sale.number}` : ''} · {balance >= 0 ? `owes ${rs(balance)}` : `credit ${rs(-balance)}`}
+            {sale ? ` · sale ${sale.number}` : ''} · {balance >= 0 ? `owes ${rs(balance)}` : `credit ${rs(-balance)}`}
           </DialogDescription>
         </DialogHeader>
 
         {done ? (
           <div className="space-y-3 py-2 text-center">
-            <p className="text-3xl font-bold tabular-nums">{rs(done.amount)}</p>
-            <p className="text-sm text-muted-foreground">
-              New balance: {rs(Math.max(0, derived.customerBalance.get(customerId) || 0))}
+            <p className="text-3xl font-bold tabular-nums text-success">{rs(done.amount)}</p>
+            <p className="text-[15px] text-muted-foreground">
+              Still to pay now: {rs(Math.max(0, derived.customerBalance.get(customerId) || 0))}
               {customerCredit(derived, customerId) > 0 && ` · credit ${rs(customerCredit(derived, customerId))}`}
             </p>
             <div className="flex justify-center gap-2">
               <Button variant="outline" onClick={() => printReceipt({ ...ctx, ...fresh() }, done)}>
-                <Printer className="mr-1.5 h-4 w-4" /> Print receipt
+                <Printer className="h-4 w-4" /> Print receipt
               </Button>
               <Button variant="outline" onClick={() => sendWhatsApp(done)}>
-                <MessageCircle className="mr-1.5 h-4 w-4" /> WhatsApp
+                <MessageCircle className="h-4 w-4" /> Send on WhatsApp
               </Button>
             </div>
           </div>
         ) : (
           <div className="space-y-4">
             {sale && (
-              <div className="grid grid-cols-3 gap-2 rounded-lg border bg-muted/40 p-3 text-sm">
+              <div className="grid grid-cols-3 gap-2 rounded-lg border bg-muted/40 p-3">
                 <div>
-                  <div className="text-xs text-muted-foreground">Sale total</div>
-                  <div className="font-semibold tabular-nums">{rs((fin?.total || 0) + (fin?.lateFees || 0))}</div>
+                  <div className="text-sm text-muted-foreground">Sale total</div>
+                  <div className="text-base font-semibold tabular-nums">{rs((fin?.total || 0) + (fin?.lateFees || 0))}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-muted-foreground">Paid</div>
-                  <div className="font-semibold tabular-nums">{rs(fin?.paid || 0)}</div>
+                  <div className="text-sm text-muted-foreground">Paid so far</div>
+                  <div className="text-base font-semibold tabular-nums">{rs(fin?.paid || 0)}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-muted-foreground">Balance</div>
-                  <div className="font-semibold tabular-nums text-destructive">{rs(fin?.balance || 0)}</div>
+                  <div className="text-sm text-muted-foreground">Still to pay</div>
+                  <div className="text-base font-semibold tabular-nums text-destructive">{rs(fin?.balance || 0)}</div>
                 </div>
                 {nextInstallment && (
-                  <div className="col-span-3 text-xs text-muted-foreground">
-                    Next: installment {nextInstallment.seq} of {rs(derived.instFin.get(nextInstallment.id)?.remaining || 0)} due {fmtDate(nextInstallment.dueDate)}
+                  <div className="col-span-3 text-sm text-muted-foreground">
+                    Next: installment {nextInstallment.seq} of {rs(derived.instFin.get(nextInstallment.id)?.remaining || 0)}, due {fmtDate(nextInstallment.dueDate)}
                   </div>
                 )}
               </div>
             )}
-            <PaymentSplitsEditor value={splits} onChange={setSplits} target={target} />
+            {quickAmounts.length > 1 && (
+              <div className="space-y-2">
+                <p className="text-[15px] font-semibold">How much is the customer paying?</p>
+                <div className="flex flex-wrap gap-2">
+                  {quickAmounts.map((q) => (
+                    <button
+                      key={q.label}
+                      type="button"
+                      onClick={() => setAmount(q.amount)}
+                      className={cn(
+                        'rounded-lg border px-3 py-2 text-left transition-colors',
+                        splits.length === 1 && splitsTotal(splits) === q.amount ? 'border-primary bg-primary/10' : 'bg-card hover:bg-muted'
+                      )}
+                    >
+                      <span className="block text-[13px] text-muted-foreground">{q.label}</span>
+                      <span className="block text-[15px] font-bold tabular-nums">{rs(q.amount)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="space-y-2">
+              <p className="text-[15px] font-semibold">Money received</p>
+              {/* With installments, paying less than the full balance is normal: no "short" warning then. */}
+              <PaymentSplitsEditor value={splits} onChange={setSplits} target={quickAmounts.length > 1 ? undefined : target} />
+            </div>
             {amount > 0 && (
               <div className="rounded-lg border p-3 text-sm">
-                <p className="mb-1 text-xs font-medium uppercase text-muted-foreground">This payment goes to</p>
+                <p className="mb-1 text-sm font-medium text-muted-foreground">This money pays for</p>
                 {preview.allocations.length === 0 && <p className="text-muted-foreground">Customer account (no open sale)</p>}
                 {preview.allocations.map((a, i) => {
                   const s = derived.saleById.get(a.saleId);
@@ -181,22 +230,28 @@ export function ReceivePaymentDialog({
                 })}
                 {preview.unallocated > 0.5 && (
                   <div className="flex justify-between text-success">
-                    <span>{balance > 0 && !sale ? 'Opening / other dues' : 'Kept as customer credit'}</span>
+                    <span>{balance > 0 && !sale ? 'Old balance / other dues' : 'Kept as customer credit'}</span>
                     <span className="tabular-nums">{rs(preview.unallocated)}</span>
                   </div>
                 )}
               </div>
             )}
-            <div className="grid gap-3 sm:grid-cols-[160px_1fr]">
-              <Field label="Date">
-                <Input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
-              </Field>
-              <Field label="Note">
-                <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" />
-              </Field>
-            </div>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={print} onCheckedChange={(v) => setPrint(!!v)} /> Print receipt after saving
+            {moreDetails ? (
+              <div className="grid gap-3 sm:grid-cols-[180px_1fr]">
+                <Field label="Date">
+                  <Input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
+                </Field>
+                <Field label="Note">
+                  <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" />
+                </Field>
+              </div>
+            ) : (
+              <button type="button" className="text-sm font-medium text-primary hover:underline" onClick={() => setMoreDetails(true)}>
+                Date: {date === todayStr() ? 'Today' : fmtDate(date)} · change date or add a note
+              </button>
+            )}
+            <label className="flex items-center gap-2 text-[15px]">
+              <Checkbox checked={print} onCheckedChange={(v) => setPrint(!!v)} /> Print the receipt after saving
             </label>
           </div>
         )}
@@ -209,8 +264,8 @@ export function ReceivePaymentDialog({
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button onClick={() => void submit()} disabled={busy || amount <= 0}>
-                Save receipt {amount > 0 ? rs(amount) : ''}
+              <Button className="bg-emerald-600 text-white hover:bg-emerald-500" size="lg" onClick={() => void submit()} disabled={busy || amount <= 0}>
+                Save payment {amount > 0 ? rs(amount) : ''}
               </Button>
             </>
           )}
@@ -248,7 +303,7 @@ export function ReversePaymentDialog({ payment, onOpenChange }: { payment: Payme
         <DialogHeader>
           <DialogTitle>Reverse {payment?.receiptNo}</DialogTitle>
           <DialogDescription>
-            Receipts are never edited or deleted: a reversal entry undoes this one. Then enter the correct receipt.
+            A reversal entry cancels this receipt. Then enter the correct one.
           </DialogDescription>
         </DialogHeader>
         {payment && (
