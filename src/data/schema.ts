@@ -490,5 +490,9 @@ export function toColumn(field: string): string {
   return field.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
 }
 
-/** Bump when SHOWROOM_SETUP.sql changes in a way the app depends on. */
-export const SHOWROOM_SCHEMA_VERSION = 2;
+/** The version SHOWROOM_SETUP.sql sets up. Bump when it changes in a way the app uses. */
+export const SHOWROOM_SCHEMA_VERSION = 3;
+/** The oldest database version the app still works with (older ones show "needs setup"). */
+export const MIN_SCHEMA_VERSION = 2;
+/** From this version the database saves each document's rows in one transaction (showroom_push). */
+export const PUSH_FUNCTION_VERSION = 3;

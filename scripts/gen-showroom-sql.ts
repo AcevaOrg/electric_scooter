@@ -179,6 +179,52 @@ $$;
 -- ---------------------------------------------------------------------------
 `;
 
+// One branch per table: the rows of a document (a sale with its scooter, payments and installments)
+// are saved in one transaction, so another PC never sees half of it.
+function pushFunctionSql(): string {
+  const branches = TABLES.map((t) => {
+    const cols = t.columns.map((c) => q(toColumn(c.field)));
+    const list = cols.join(', ');
+    const onConflict = t.insertOnly
+      ? 'do nothing'
+      : `do update set ${cols
+          .filter((c) => c !== q('id'))
+          .map((c) => `${c} = excluded.${c}`)
+          .join(', ')}`;
+    return `      when '${t.name}' then
+        insert into public.${q(t.name)} (${list})
+        select ${list} from jsonb_populate_recordset(null::public.${q(t.name)}, item->'rows')
+        on conflict (${q('id')}) ${onConflict};`;
+  });
+  return `
+-- ---------------------------------------------------------------------------
+-- Saves the rows of one or more documents in one transaction: a sale arrives whole or not at
+-- all. It runs with the caller's rights (security invoker), so the row rules above still apply.
+-- changes = [{ "table": "sales", "rows": [ ... ] }, ...]
+-- ---------------------------------------------------------------------------
+create or replace function public.showroom_push(changes jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  item jsonb;
+begin
+  for item in select value from jsonb_array_elements(changes) loop
+    case item->>'table'
+${branches.join('\n')}
+      else
+        raise exception 'Unknown table %', item->>'table';
+    end case;
+  end loop;
+end;
+$$;
+revoke execute on function public.showroom_push(jsonb) from public, anon;
+grant execute on function public.showroom_push(jsonb) to authenticated;
+`;
+}
+
 const realtime = `
 -- ---------------------------------------------------------------------------
 -- Live updates between PCs, tablets and phones (Supabase Realtime)
@@ -229,7 +275,7 @@ notify pgrst, 'reload schema';
 --    are made by the admin from the app, so nobody needs to sign up on their own.
 `;
 
-const sql = header + TABLES.map(tableSql).join('\n\n') + '\n' + realtime;
+const sql = header + TABLES.map(tableSql).join('\n\n') + '\n' + pushFunctionSql() + realtime;
 const outFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'supabase', 'SHOWROOM_SETUP.sql');
 writeFileSync(outFile, sql);
 console.log(`Wrote ${outFile} (${TABLES.length} tables)`);

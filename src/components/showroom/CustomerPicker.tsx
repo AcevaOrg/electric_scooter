@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Check, ChevronsUpDown, Plus, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -143,7 +143,7 @@ export function CustomerFormDialog({
 }
 
 /** Search customers by name, phone or CNIC, or add a new one. */
-export function CustomerPicker({
+export const CustomerPicker = memo(function CustomerPicker({
   value,
   onChange,
   allowWalkIn,
@@ -167,11 +167,20 @@ export function CustomerPicker({
   );
   const selected = value === WALK_IN_CUSTOMER_ID ? { name: 'Walk-in customer', phone: '' } : derived.customerById.get(value);
 
-  const q = query.trim().toLowerCase();
-  const matches = (q
-    ? customers.filter((c) => c.name.toLowerCase().includes(q) || c.phone?.replace(/\D/g, '').includes(q.replace(/\D/g, '') || '~') || c.cnic?.includes(q))
-    : customers
-  ).slice(0, 50);
+  // Searched when the words typed or the customer list change, not on every redraw of the page.
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return customers.slice(0, 50);
+    const digits = q.replace(/\D/g, '') || '~';
+    const found: typeof customers = [];
+    for (const c of customers) {
+      if (c.name.toLowerCase().includes(q) || c.phone?.replace(/\D/g, '').includes(digits) || c.cnic?.includes(q)) {
+        found.push(c);
+        if (found.length === 50) break;
+      }
+    }
+    return found;
+  }, [query, customers]);
 
   return (
     <div className={cn(addButton && 'flex flex-col gap-2 sm:flex-row')}>
@@ -267,4 +276,4 @@ export function CustomerPicker({
       />
     </div>
   );
-}
+});

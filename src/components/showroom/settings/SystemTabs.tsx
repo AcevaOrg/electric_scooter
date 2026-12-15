@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Cloud, Database, Download, FolderOpen, FolderSync, HardDrive, Loader2, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Cloud, Database, Download, FolderOpen, FolderSync, HardDrive, Loader2, Lock, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -17,6 +17,10 @@ import { cmpText, fmtDateTime, todayStr } from '@/lib/showroom/format';
 import type { OutboxItem } from '@/data/localDb';
 import type { MessagingSettings } from '@/types/showroom';
 import { BACKUP_SAVED_EVENT, desktopBackup, fileSize, saveBackupNow } from '@/lib/desktopBackup';
+import { PC_CODE_RE, savePcCode, savedPcCode, usedPcCodes } from '@/data/pcCode';
+import { databaseVersion } from '@/data/cloudSync';
+import { SHOWROOM_SCHEMA_VERSION } from '@/data/schema';
+import { lockMinutes, setLockMinutes } from '@/lib/screenLock';
 import { ConfirmDialog } from './ConfirmDialog';
 
 const PLACEHOLDERS = ['{name}', '{amount}', '{seq}', '{date}', '{model}', '{store}', '{receipt}', '{balance}'];
@@ -142,8 +146,8 @@ export function MessagingTab() {
   );
 }
 
-function downloadText(fileName: string, text: string, type = 'application/json') {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function downloadText(fileName: string, content: string | Blob, type = 'application/json') {
+  const url = URL.createObjectURL(typeof content === 'string' ? new Blob([content], { type }) : content);
   const a = document.createElement('a');
   a.href = url;
   a.download = fileName;
@@ -153,9 +157,79 @@ function downloadText(fileName: string, text: string, type = 'application/json')
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** How long this PC may stand unused before the screen locks (see layout/IdleLock.tsx). */
+function ScreenLockCard() {
+  const [minutes, setMinutes] = useState(lockMinutes);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Lock className="h-4 w-4" /> Screen lock
+        </CardTitle>
+        <CardDescription>
+          When this PC is not used for a while, the app locks and asks for the password again, so nobody can use a PC left signed in. Work on screen
+          stays as it was.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-end gap-2">
+        <Field label="Lock after (minutes, 0 = never)">
+          <NumberInput value={minutes} min={0} step={1} onChange={(n) => setMinutes(Math.max(0, Math.floor(n)))} className="w-32" />
+        </Field>
+        <Button
+          variant="outline"
+          disabled={minutes === lockMinutes()}
+          onClick={() => {
+            setLockMinutes(minutes);
+            toast.success(minutes ? `This PC locks after ${minutes} minutes without use` : 'Screen lock turned off on this PC');
+          }}
+        >
+          Save
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Cloud mode: this PC's letter in document numbers, so two PCs never make the same number. */
+function PcCodeCard() {
+  const { fresh } = useShowroom();
+  const [code, setCode] = useState(() => savedPcCode() || '');
+  const [draft, setDraft] = useState(code);
+  const others = usedPcCodes(fresh().derived.docMax);
+  others.delete(code);
+  const next = draft.trim().toUpperCase();
+  const save = () => {
+    if (!PC_CODE_RE.test(next)) return toast.error('Use one or two letters, A to Z.');
+    if (others.has(next)) return toast.error(`Letter ${next} is already used by another PC's documents. Choose another.`);
+    savePcCode(next);
+    setCode(next);
+    toast.success(`New documents on this PC are numbered S-${next}00001, R-${next}00001 ...`);
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">This PC's letter in bill numbers</CardTitle>
+        <CardDescription>
+          Each PC puts its own letter in the numbers it gives (S-{code || 'A'}00012), so two PCs working at the same time never give two bills the same
+          number. {code ? '' : 'A letter is chosen with the first document saved here.'}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-end gap-2">
+        <Field label="Letter">
+          <Input value={draft} maxLength={2} onChange={(e) => setDraft(e.target.value.replace(/[^a-z]/gi, '').toUpperCase())} className="w-24 font-mono uppercase" />
+        </Field>
+        <Button variant="outline" disabled={!next || next === code} onClick={save}>
+          Save letter
+        </Button>
+        {others.size > 0 && <p className="w-full text-[13px] text-muted-foreground">Used by other PCs: {[...others].sort().join(', ')}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
 /** Desktop app on this computer only: where the daily backup files go, and the latest one. */
 function AutoBackupCard() {
-  const { exportBackup } = useShowroom();
+  const { backupChunks } = useShowroom();
   const [status, setStatus] = useState<DesktopBackupStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -215,7 +289,7 @@ function AutoBackupCard() {
             disabled={!!busy}
             onClick={() =>
               void run('now', async () => {
-                setStatus(await saveBackupNow(exportBackup));
+                setStatus(await saveBackupNow(backupChunks));
                 toast.success('Backup saved');
               })
             }
@@ -232,7 +306,7 @@ function AutoBackupCard() {
               void run('choose', async () => {
                 const next = await desktopBackup?.chooseFolder();
                 if (!next) return;
-                setStatus(await saveBackupNow(exportBackup));
+                setStatus(await saveBackupNow(backupChunks));
                 toast.success('Backups now go to the new folder');
               })
             }
@@ -251,7 +325,7 @@ function AutoBackupCard() {
 /** Cloud sync, failed changes, backup and restore, sample data. */
 export function DataTab() {
   const { sync, syncNow } = useShowroomSync();
-  const { failedChanges, retryFailedChanges, discardFailedChange, exportBackup, restoreBackup, loadDemoData, eraseLocalData, data } = useShowroom();
+  const { failedChanges, retryFailedChanges, discardFailedChange, exportBackup, backupChunks, restoreBackup, loadDemoData, eraseLocalData, data } = useShowroom();
   const [failed, setFailed] = useState<OutboxItem[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [discard, setDiscard] = useState<OutboxItem | null>(null);
@@ -327,6 +401,12 @@ export function DataTab() {
             </div>
           )}
           {sync.lastError && <p className="text-sm text-destructive">Last error: {sync.lastError}</p>}
+          {sync.mode === 'cloud' && sync.server === 'ready' && databaseVersion() > 0 && databaseVersion() < SHOWROOM_SCHEMA_VERSION && (
+            <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
+              Database update available: run <span className="font-mono">supabase/SHOWROOM_SETUP.sql</span> again in the Supabase SQL Editor. Until then
+              the parts of one sale are uploaded one after the other instead of together.
+            </p>
+          )}
           <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
             {counts.map(([k, v]) => (
               <Badge key={k} variant="secondary" className="font-normal">
@@ -387,7 +467,11 @@ export function DataTab() {
         </Card>
       )}
 
-      {sync.mode === 'local' && desktopBackup && <AutoBackupCard />}
+      {sync.mode === 'cloud' && <PcCodeCard />}
+
+      {desktopBackup && <AutoBackupCard />}
+
+      <ScreenLockCard />
 
       <Card>
         <CardHeader>
@@ -396,7 +480,7 @@ export function DataTab() {
           </CardTitle>
           <CardDescription>
             {sync.mode === 'cloud'
-              ? 'All data and photos. Supabase also keeps daily backups.'
+              ? 'All data and photos. Supabase keeps daily backups only on paid plans, so keep your own copy too.'
               : 'Save a backup file (e.g. on a USB drive), or bring data back from one.'}
           </CardDescription>
         </CardHeader>
@@ -457,7 +541,7 @@ export function DataTab() {
         open={!!discard}
         onOpenChange={(o) => !o && setDiscard(null)}
         title="Discard this change?"
-        description="It will not reach the cloud. The cloud's copy of this record is downloaded at the next sync."
+        description="It will not reach the cloud. This PC goes back to the cloud's copy of the record at the next sync (or drops it, if the cloud never had it)."
         confirmText="Discard"
         destructive
         onConfirm={() =>
@@ -472,13 +556,18 @@ export function DataTab() {
         open={!!restoreFile}
         onOpenChange={(o) => !o && setRestoreFile(null)}
         title="Restore this backup?"
-        description={`${restoreFile?.name || ''}: records in the backup are added back or replace the same records here${sync.mode === 'cloud' ? ' and in the cloud' : ''}. Records made after the backup are kept.`}
+        description={`${restoreFile?.name || ''}: records missing here are added back${sync.mode === 'cloud' ? ' (and in the cloud)' : ''}. Records changed here after the backup keep their newer version. A copy of the data as it is now is saved first${desktopBackup ? ' in the backup folder' : ' (downloaded)'}, so the restore can be undone.`}
         confirmText="Restore"
         onConfirm={() =>
           run('restore', async () => {
             if (!restoreFile) return;
-            const n = await restoreBackup(await restoreFile.text());
-            toast.success(`Restored ${n} records`);
+            const text = await restoreFile.text();
+            if (!text.slice(0, 300).includes('"scooter-showroom-pos"')) throw new Error('This file is not a showroom backup.');
+            // The data as it is now, first: a restore can always be undone.
+            if (desktopBackup) await saveBackupNow(backupChunks, 'before-restore');
+            else downloadText(`showroom-before-restore-${todayStr()}.json`, await exportBackup());
+            const r = await restoreBackup(text);
+            toast.success(`Restored ${r.restored} records.${r.kept ? ` ${r.kept} records already here (the same or newer) were left as they are.` : ''}`);
           })
         }
       />

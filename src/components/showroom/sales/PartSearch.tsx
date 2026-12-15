@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Barcode } from 'lucide-react';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/input';
@@ -7,26 +7,43 @@ import { rs } from '@/lib/showroom/format';
 import { cn } from '@/lib/utils';
 import type { Part } from '@/types/showroom';
 
+const MAX_MATCHES = 12;
+
 /** Scan a part's barcode / type its SKU and press Enter, or search by name and click. */
-export function PartSearch({ onPick, placeholder = 'Scan barcode, SKU or search part name', className }: { onPick: (p: Part) => void; placeholder?: string; className?: string }) {
+export const PartSearch = memo(function PartSearch({
+  onPick,
+  placeholder = 'Scan barcode, SKU or search part name',
+  className,
+}: {
+  onPick: (p: Part) => void;
+  placeholder?: string;
+  className?: string;
+}) {
   const { data, derived } = useShowroom();
   const [q, setQ] = useState('');
   const [focused, setFocused] = useState(false);
-  const parts = useMemo(() => data.parts.filter((p) => !p.isDeleted && p.isActive !== false), [data.parts]);
+  // Worked out once per change to the parts list, not on every key press or scan.
+  const { parts, searchText, byCode } = useMemo(() => {
+    const parts = data.parts.filter((p) => !p.isDeleted && p.isActive !== false);
+    const searchText = parts.map((p) => `${p.name}\n${p.sku}\n${p.barcode || ''}\n${p.category}`.toLowerCase());
+    // Barcode or SKU -> part; the first part with that code wins, as before.
+    const byCode = new Map<string, Part>();
+    for (const p of parts) {
+      for (const code of [p.barcode, p.sku]) {
+        const key = code?.trim().toLowerCase();
+        if (key && !byCode.has(key)) byCode.set(key, p);
+      }
+    }
+    return { parts, searchText, byCode };
+  }, [data.parts]);
 
   const matches = useMemo(() => {
     const t = q.trim().toLowerCase();
     if (!t) return [];
-    return parts
-      .filter(
-        (p) =>
-          p.name.toLowerCase().includes(t) ||
-          p.sku.toLowerCase().includes(t) ||
-          (p.barcode || '').toLowerCase().includes(t) ||
-          p.category.toLowerCase().includes(t)
-      )
-      .slice(0, 12);
-  }, [q, parts]);
+    const found: Part[] = [];
+    for (let i = 0; i < parts.length && found.length < MAX_MATCHES; i++) if (searchText[i].includes(t)) found.push(parts[i]);
+    return found;
+  }, [q, parts, searchText]);
 
   const pick = (p: Part) => {
     onPick(p);
@@ -36,7 +53,7 @@ export function PartSearch({ onPick, placeholder = 'Scan barcode, SKU or search 
   const onEnter = () => {
     const t = q.trim().toLowerCase();
     if (!t) return;
-    const exact = parts.find((p) => p.barcode?.toLowerCase() === t || p.sku.toLowerCase() === t);
+    const exact = byCode.get(t);
     if (exact) return pick(exact);
     if (matches.length === 1) return pick(matches[0]);
     if (!matches.length) toast.error(`No part found for "${q.trim()}".`);
@@ -89,4 +106,4 @@ export function PartSearch({ onPick, placeholder = 'Scan barcode, SKU or search 
       )}
     </div>
   );
-}
+});

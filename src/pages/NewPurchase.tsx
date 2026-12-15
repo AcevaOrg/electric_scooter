@@ -30,7 +30,7 @@ import {
   setCell,
   type UnitRowInput,
 } from '@/components/showroom/stock/stockInImport';
-import { normSerial, round2, rs, todayStr } from '@/lib/showroom/format';
+import { fmtDate, normSerial, round2, rs, todayStr } from '@/lib/showroom/format';
 import { printPurchaseInvoice } from '@/lib/showroom/print';
 import { cn } from '@/lib/utils';
 import type { ExtraCost, PaymentSplit, PurchaseInvoice, ScooterModel, ScooterUnit } from '@/types/showroom';
@@ -70,9 +70,13 @@ export default function NewPurchase() {
   const [moreNumbers, setMoreNumbers] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const suppliers = data.suppliers.filter((s) => !s.isDeleted && s.isActive !== false).sort((a, b) => a.name.localeCompare(b.name));
-  const models = data.models.filter((m) => !m.isDeleted && m.isActive !== false).sort((a, b) => `${a.brand} ${a.name}`.localeCompare(`${b.brand} ${b.name}`));
-  const parts = data.parts.filter((p) => !p.isDeleted && p.isActive !== false).sort((a, b) => a.name.localeCompare(b.name));
+  // Sorted when the lists change, not on every key press in the invoice.
+  const suppliers = useMemo(() => data.suppliers.filter((s) => !s.isDeleted && s.isActive !== false).sort((a, b) => a.name.localeCompare(b.name)), [data.suppliers]);
+  const models = useMemo(
+    () => data.models.filter((m) => !m.isDeleted && m.isActive !== false).sort((a, b) => `${a.brand} ${a.name}`.localeCompare(`${b.brand} ${b.name}`)),
+    [data.models]
+  );
+  const parts = useMemo(() => data.parts.filter((p) => !p.isDeleted && p.isActive !== false).sort((a, b) => a.name.localeCompare(b.name)), [data.parts]);
 
   const modelLines = lines.filter((l): l is ModelLine => l.kind === 'model');
   const subtotal = round2(lines.reduce((t, l) => t + (l.kind === 'model' ? l.rows.length : l.qty) * (l.unitCost || 0), 0));
@@ -247,6 +251,19 @@ export default function NewPurchase() {
     payNow: payNow ? { splits } : undefined,
   });
 
+  // The same supplier bill entered twice would add its stock and what we owe twice.
+  const billNo = supplierInvoiceNo.trim().toLowerCase();
+  const sameBill = useMemo(
+    () =>
+      billNo && supplierId
+        ? data.purchase_invoices.find(
+            (p) => !p.isDeleted && p.status !== 'cancelled' && p.supplierId === supplierId && (p.supplierInvoiceNo || '').trim().toLowerCase() === billNo
+          )
+        : undefined,
+    [data.purchase_invoices, supplierId, billNo]
+  );
+  const sameBillOk = useRef('');
+
   const save = async () => {
     const input = buildInput();
     const errs = validatePurchase(input);
@@ -254,6 +271,11 @@ export default function NewPurchase() {
     if (errs.length) {
       toast.error(`${errs.length} problem(s) to fix before saving`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (sameBill && sameBillOk.current !== `${supplierId}:${billNo}`) {
+      sameBillOk.current = `${supplierId}:${billNo}`;
+      toast.warning(`Supplier's bill no. ${supplierInvoiceNo.trim()} is already entered (${sameBill.number}, ${fmtDate(sameBill.date)}). If this really is another bill, press Save again.`, { duration: 10000 });
       return;
     }
     setBusy(true);
@@ -340,7 +362,10 @@ export default function NewPurchase() {
               <p className="text-xs text-muted-foreground">Current balance: we owe {rs(Math.max(0, derived.supplierBalance.get(supplierId) || 0))}</p>
             )}
           </Field>
-          <Field label="Supplier's bill no.">
+          <Field
+            label="Supplier's bill no."
+            hint={sameBill ? <span className="text-warning">Already entered as {sameBill.number} on {fmtDate(sameBill.date)}.</span> : undefined}
+          >
             <Input value={supplierInvoiceNo} onChange={(e) => setSupplierInvoiceNo(e.target.value)} placeholder="Optional" />
           </Field>
           <Field label="Bill date" required>

@@ -1,9 +1,57 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
+import { createHash } from "crypto";
+
+/**
+ * Content security policy for the built app: only the app's own files run, and it talks only to
+ * its own Supabase project. Inline scripts in index.html are allowed by their hash. Not used by
+ * the dev server, whose hot reload needs inline scripts.
+ */
+function contentSecurityPolicy(supabaseUrl: string): Plugin {
+  let cloud = "";
+  try {
+    if (supabaseUrl) {
+      const u = new URL(supabaseUrl);
+      cloud = ` ${u.origin} wss://${u.host}`;
+    }
+  } catch {
+    cloud = "";
+  }
+  return {
+    name: "content-security-policy",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+          (m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`
+        );
+        const policy = [
+          "default-src 'self'",
+          `script-src 'self' ${hashes.join(" ")}`.trim(),
+          // Printouts are written with their own <style> and style="" (see lib/showroom/print.ts).
+          "style-src 'self' 'unsafe-inline'",
+          // Logos, photos and QR codes are kept as data: URLs; downloads use blob: URLs.
+          "img-src 'self' data: blob:",
+          "font-src 'self' data:",
+          `connect-src 'self'${cloud}`,
+          "object-src 'none'",
+          "base-uri 'self'",
+          "form-action 'self'",
+        ].join("; ");
+        return html.replace("<head>", `<head>
+    <meta http-equiv="Content-Security-Policy" content="${policy}" />`);
+      },
+    },
+  };
+}
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode }) => {
+  // The desktop build has no cloud address (see `define` below).
+  const supabaseUrl = mode === "desktop" ? "" : loadEnv(mode, process.cwd(), "VITE_").VITE_SUPABASE_URL || "";
+  return {
   // Relative asset paths so the built app also loads from file:// inside Electron.
   base: "./",
   // `--mode desktop` (npm run dist) is the Windows app that runs on one computer: no cloud address
@@ -19,7 +67,7 @@ export default defineConfig(({ mode }) => ({
     host: "::",
     port: 8080,
   },
-  plugins: [react()],
+  plugins: [react(), contentSecurityPolicy(supabaseUrl)],
   build: {
     target: "chrome110", // Electron / modern browsers: no legacy transforms, smaller and faster code
     chunkSizeWarningLimit: 900,
@@ -45,4 +93,5 @@ export default defineConfig(({ mode }) => ({
       "@": path.resolve(__dirname, "./src"),
     },
   },
-}));
+  };
+});

@@ -21,18 +21,11 @@ import { applyRows, onDay, openStore, warmPositions, type Store } from '@/data/s
 import { auditChanged } from '@/data/auditLog';
 import { blockSnapshot, journalRows, loadData, writeSnapshotIfDue } from '@/data/snapshot';
 import { localDb, getMeta, setMeta, type OutboxItem } from '@/data/localDb';
-import {
-  CLOUD_ENABLED,
-  checkServer,
-  discardOutboxItem,
-  errorText,
-  fromDbRow,
-  pullAttachments,
-  pullTable,
-  pushOutbox,
-  retryFailed,
-  type ServerState,
-} from '@/data/cloudSync';
+import { CLOUD_ENABLED, checkServer, errorText, fetchRow, fromDbRow, pullAttachments, pullTable, pushOutbox, type ServerState } from '@/data/cloudSync';
+import { discardOutboxItem, failedItems, outboxState, queueRows, refetchDone, retryFailed, rowsToRefetch } from '@/data/outbox';
+import { dropStoredOnDisk, freshRows, refetchedRows, rowsToRestore } from '@/data/remote';
+import { pickPcCode, savePcCode, savedPcCode, usedPcCodes } from '@/data/pcCode';
+import { BACKUP_APP, backupChunks as makeBackupChunks, backupBlob } from '@/data/backup';
 import { createActions, type ActionCtx, type Change, type ShowroomActions } from '@/data/actions';
 import { MAIN_BRANCH_ID, defaultAccounts, defaultBranch, emptyData, withDefaults } from '@/data/defaults';
 import { loadDemoData as runDemo } from '@/data/demoData';
@@ -68,8 +61,12 @@ export interface ShowroomContextValue extends ShowroomActions {
   loadAttachments: (ownerType: AttachmentOwner, ownerId: string, opts?: { localOnly?: boolean }) => Promise<Attachment[]>;
   addAttachment: (input: { ownerType: AttachmentOwner; ownerId: string; kind: AttachmentKind; name: string; mimeType: string; dataUrl: string }) => Promise<Attachment>;
   removeAttachment: (id: string) => Promise<void>;
-  exportBackup: () => Promise<string>;
-  restoreBackup: (json: string) => Promise<number>;
+  /** The backup file, for downloading. */
+  exportBackup: () => Promise<Blob>;
+  /** The backup text in pieces, for writing to a file as it is made. */
+  backupChunks: () => AsyncGenerator<string>;
+  /** Adds back what the backup has and this PC does not (or has in an older version). */
+  restoreBackup: (json: string) => Promise<{ restored: number; kept: number }>;
   eraseLocalData: () => Promise<void>;
   loadDemoData: () => Promise<void>;
   failedChanges: () => Promise<OutboxItem[]>;
@@ -102,7 +99,10 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState(0);
   const [ready, setReady] = useState(false);
   const [today, setToday] = useState(todayStr());
+  /** Rows with an unsent change on this device (table:id): downloads do not overwrite them. */
   const pendingKeys = useRef(new Set<string>());
+  /** Rows queued while the queue is being counted, so the count does not forget them. */
+  const queuedDuringCount = useRef<Set<string> | null>(null);
 
   const [sync, setSync] = useState<SyncState>({
     mode: CLOUD_ENABLED ? 'cloud' : 'local',
@@ -143,15 +143,29 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
 
   const refreshOutboxCounts = useCallback(async () => {
     if (!CLOUD_ENABLED) return;
-    const items = await localDb.outbox.toArray();
-    pendingKeys.current = new Set(items.map((i) => `${i.table}:${i.rowId}`));
-    const failed = items.filter((i) => i.failed);
-    setSync((s) => ({
-      ...s,
-      pending: items.length - failed.length,
-      failed: failed.length,
-      lastError: failed.length ? failed[failed.length - 1].lastError : s.lastError,
-    }));
+    const during = new Set<string>();
+    queuedDuringCount.current = during;
+    let state;
+    try {
+      state = await outboxState();
+    } finally {
+      if (queuedDuringCount.current === during) queuedDuringCount.current = null;
+    }
+    for (const key of during) state.keys.add(key);
+    pendingKeys.current = state.keys;
+    const { pending, failed, lastError } = state;
+    setSync((s) => ({ ...s, pending, failed, lastError: failed ? lastError : s.lastError }));
+  }, []);
+
+  /** Marks rows as waiting to upload (after their queue entries were written). Returns how many are new to the queue. */
+  const markQueued = useCallback((keys: string[]) => {
+    let added = 0;
+    for (const key of keys) {
+      if (!pendingKeys.current.has(key)) added++;
+      pendingKeys.current.add(key);
+      queuedDuringCount.current?.add(key);
+    }
+    return added;
   }, []);
 
   /**
@@ -188,16 +202,13 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
       if (mergeRows(byTable)) setVersion((v) => v + 1);
 
       const tables = [...byTable.keys()].map((t) => localDb.table_(t));
+      let queued: string[] = [];
       try {
         await localDb.transaction('rw', [...tables, localDb.outbox, localDb.journal], async () => {
           for (const [table, rows] of byTable) await localDb.table_(table).bulkPut(rows);
           await journalRows(byTable);
-          if (CLOUD_ENABLED) {
-            const createdAt = nowIso();
-            await localDb.outbox.bulkAdd(
-              [...byTable].flatMap(([table, rows]) => rows.map((row) => ({ table, rowId: row.id, row, createdAt, attempts: 0 })))
-            );
-          }
+          // A row already waiting to upload has its waiting copy replaced, not a second one added.
+          if (CLOUD_ENABLED) queued = await queueRows(byTable, (key) => pendingKeys.current.has(key));
         });
       } catch (err) {
         blockSnapshot();
@@ -206,40 +217,46 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
       // Screens reading the activity log from disk read it again now that the entries are there.
       if ([...byTable.keys()].some((t) => TABLE_BY_NAME[t]?.diskOnly)) auditChanged();
       if (CLOUD_ENABLED) {
-        for (const [table, rows] of byTable) for (const r of rows) pendingKeys.current.add(`${table}:${r.id}`);
-        setSync((s) => ({ ...s, pending: s.pending + changes.length }));
+        const added = markQueued(queued);
+        if (added) setSync((s) => ({ ...s, pending: s.pending + added }));
         schedulePush();
       }
     },
-    [mergeRows, schedulePush]
+    [mergeRows, markQueued, schedulePush]
   );
 
-  /** Rows from the cloud: applied unless this device has its own unsent change to that row. */
-  const versionTimer = useRef<number | null>(null);
-  const flushVersion = useCallback(() => {
-    if (versionTimer.current) window.clearTimeout(versionTimer.current);
-    versionTimer.current = null;
-    setVersion((v) => v + 1);
-  }, []);
-  /** Remote changes arrive in bursts: balances are re-computed once per burst, not once per row. */
+  const redraw = useCallback(() => setVersion((v) => v + 1), []);
+  /**
+   * Downloaded rows of one or more tables, applied together: the balances are brought up to date
+   * once, and the rows are written in one go. Rows this device already has unchanged, or has its
+   * own unsent change to, are skipped. Returns whether anything in memory changed (the caller
+   * redraws the screens).
+   */
   const applyRemote = useCallback(
-    async (table: TableName, rows: Row[], deferRender = false) => {
-      const fresh = rows.filter((r) => r.id && !pendingKeys.current.has(`${table}:${r.id}`));
-      if (!fresh.length) return;
-      const changed = mergeRows([[table, fresh]]);
-      if (changed && !deferRender && !versionTimer.current) versionTimer.current = window.setTimeout(flushVersion, 250);
+    async (incoming: Array<[string, Row[]]>) => {
+      const isPending = (key: string) => pendingKeys.current.has(key);
+      const fresh: Array<[string, Row[]]> = [];
+      for (const [table, rows] of incoming) {
+        const diskOnly = !!TABLE_BY_NAME[table]?.diskOnly;
+        let list = freshRows(storeRef.current!, table, rows, isPending, diskOnly);
+        if (diskOnly) list = await dropStoredOnDisk(table, list);
+        if (list.length) fresh.push([table, list]);
+      }
+      if (!fresh.length) return false;
+      const changed = mergeRows(fresh);
       try {
-        await localDb.transaction('rw', [localDb.table_(table), localDb.journal], async () => {
-          await localDb.table_(table).bulkPut(fresh);
-          await journalRows([[table, fresh]]);
+        await localDb.transaction('rw', [...fresh.map(([t]) => localDb.table_(t)), localDb.journal], async () => {
+          for (const [table, rows] of fresh) await localDb.table_(table).bulkPut(rows);
+          await journalRows(fresh);
         });
       } catch (err) {
         blockSnapshot();
         throw err;
       }
-      if (TABLE_BY_NAME[table]?.diskOnly) auditChanged();
+      if (fresh.some(([t]) => TABLE_BY_NAME[t]?.diskOnly)) auditChanged();
+      return changed;
     },
-    [mergeRows, flushVersion]
+    [mergeRows]
   );
 
   // ------------------------------------------------------------------
@@ -320,6 +337,33 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
   const lastPull = useRef(0);
   const liveRef = useRef(false);
 
+  // Live updates from other PCs are gathered for a moment and applied together (one balance update
+  // and one disk write per burst, not per row). While a pull runs they wait for it, so an older
+  // copy from the pull never replaces a newer live one.
+  const pulling = useRef(false);
+  const liveRows = useRef(new Map<string, Map<string, Row>>());
+  const liveTimer = useRef<number | null>(null);
+  const flushLive = useCallback(() => {
+    if (liveTimer.current) window.clearTimeout(liveTimer.current);
+    liveTimer.current = null;
+    if (pulling.current || !liveRows.current.size) return;
+    const batch = [...liveRows.current].map(([table, rows]) => [table, [...rows.values()]] as [string, Row[]]);
+    liveRows.current = new Map();
+    applyRemote(batch)
+      .then((changed) => changed && redraw())
+      .catch((err) => console.warn('Live update not applied', err));
+  }, [applyRemote, redraw]);
+
+  /** Rows whose refused change was discarded go back to the cloud's copy (see outbox.ts). */
+  const refetchDiscarded = useCallback(async () => {
+    const keys = await rowsToRefetch();
+    if (!keys.length) return;
+    const got = await refetchedRows(storeRef.current!, keys, (k) => pendingKeys.current.has(k), (t, id) => fetchRow(t, id) as Promise<Row | undefined>, nowIso());
+    if (got.rows.length && (await applyRemote(got.rows))) redraw();
+    await refetchDone(got.done);
+    if (got.error) throw got.error;
+  }, [applyRemote, redraw]);
+
   const runSync = useCallback(async () => {
     if (!CLOUD_ENABLED || !userRef.current || syncing.current) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -342,18 +386,33 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
         return;
       }
       await refreshOutboxCounts();
+      await refetchDiscarded();
 
       const pullDue = Date.now() - lastPull.current > (liveRef.current ? PULL_EVERY_WHEN_LIVE_MS : PULL_EVERY_MS);
       if (pullDue) {
-        await Promise.all(
-          SYNCED_TABLES.map(async (t) => {
-            const since = await getMeta<string>(`pulled:${t}`);
-            const { rows, maxUpdatedAt } = await pullTable(t, since);
-            await applyRemote(t as TableName, rows as Row[], true);
-            if (maxUpdatedAt && maxUpdatedAt !== since) await setMeta(`pulled:${t}`, maxUpdatedAt);
-          })
-        );
-        flushVersion();
+        pulling.current = true;
+        try {
+          const cursors = await Promise.all(SYNCED_TABLES.map((t) => getMeta<string>(`pulled:${t}`)));
+          const results = await Promise.allSettled(SYNCED_TABLES.map((t, i) => pullTable(t, cursors[i])));
+          // Tables that came down are applied together, even if another one failed.
+          const got: Array<[string, Row[]]> = [];
+          results.forEach((r, i) => {
+            if (r.status === 'fulfilled') got.push([SYNCED_TABLES[i], r.value.rows as Row[]]);
+          });
+          if (await applyRemote(got)) redraw();
+          // Each table's place moves on only once its rows are on disk.
+          await Promise.all(
+            results.map((r, i) => {
+              const max = r.status === 'fulfilled' ? r.value.maxUpdatedAt : undefined;
+              return max && max !== cursors[i] ? setMeta(`pulled:${SYNCED_TABLES[i]}`, max) : undefined;
+            })
+          );
+          const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+          if (failed) throw failed.reason;
+        } finally {
+          pulling.current = false;
+          flushLive();
+        }
         lastPull.current = Date.now();
         await setMeta('everSynced', true);
         await ensureDefaults();
@@ -367,7 +426,7 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
       syncing.current = false;
       setSync((s) => ({ ...s, syncing: false }));
     }
-  }, [applyRemote, ensureDefaults, refreshOutboxCounts, flushVersion, saveQuickStart]);
+  }, [applyRemote, ensureDefaults, refreshOutboxCounts, refetchDiscarded, redraw, flushLive, saveQuickStart]);
   runSyncRef.current = runSync;
 
   const syncNow = useCallback(async () => {
@@ -412,7 +471,11 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
         const table = payload.table;
         const row = payload.new as Record<string, unknown> | undefined;
         if (!synced.has(table) || !row || !row.id) return;
-        void applyRemote(table as TableName, [fromDbRow(table, row) as Row]);
+        const r = fromDbRow(table, row) as Row;
+        let rows = liveRows.current.get(table);
+        if (!rows) liveRows.current.set(table, (rows = new Map()));
+        rows.set(r.id, r);
+        if (!liveTimer.current) liveTimer.current = window.setTimeout(flushLive, 250);
       })
       .subscribe((status) => {
         const live = status === 'SUBSCRIBED';
@@ -421,13 +484,29 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
       });
     return () => {
       liveRef.current = false;
+      if (liveTimer.current) window.clearTimeout(liveTimer.current);
+      liveTimer.current = null;
+      liveRows.current = new Map();
       void supabase.removeChannel(channel);
     };
-  }, [ready, userId, sync.server, applyRemote]);
+  }, [ready, userId, sync.server, flushLive]);
 
   // ------------------------------------------------------------------
   // Actions
   // ------------------------------------------------------------------
+
+  // This PC's letter in document numbers (cloud mode): picked once, from the letters no other PC uses.
+  const neverSyncedRef = useRef(false);
+  neverSyncedRef.current = sync.neverSynced;
+  const pcCode = useCallback(() => {
+    if (!CLOUD_ENABLED) return '';
+    let code = savedPcCode();
+    if (!code) {
+      code = pickPcCode(usedPcCodes(storeRef.current!.derived.docMax), neverSyncedRef.current);
+      savePcCode(code);
+    }
+    return code;
+  }, []);
 
   const fresh = useCallback(() => {
     storeRef.current = onDay(storeRef.current!, todayStr());
@@ -444,10 +523,11 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
         return { userId: u?.id || 'unknown', userName: u?.fullName || u?.email || 'Unknown', role: u?.role || 'salesperson' };
       },
       branchId: () => branchIdRef.current,
+      pcCode,
       commit,
     };
     return createActions(ctx);
-  }, [commit, fresh]);
+  }, [commit, fresh, pcCode]);
 
   // Late fees: charged once per overdue installment (same result on every PC).
   const chargingFees = useRef(false);
@@ -488,19 +568,18 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
 
   const saveAttachmentRow = useCallback(
     async (row: Attachment) => {
+      let queued: string[] = [];
       await localDb.transaction('rw', [localDb.table_('attachments'), localDb.outbox], async () => {
         await localDb.table_('attachments').put(row as unknown as Row);
-        if (CLOUD_ENABLED) {
-          await localDb.outbox.add({ table: 'attachments', rowId: row.id, row: row as unknown as Row, createdAt: nowIso(), attempts: 0 });
-        }
+        if (CLOUD_ENABLED) queued = await queueRows([['attachments', [row as unknown as Row]]], (key) => pendingKeys.current.has(key));
       });
       if (CLOUD_ENABLED) {
-        pendingKeys.current.add(`attachments:${row.id}`);
-        setSync((s) => ({ ...s, pending: s.pending + 1 }));
+        const added = markQueued(queued);
+        if (added) setSync((s) => ({ ...s, pending: s.pending + added }));
         schedulePush();
       }
     },
-    [schedulePush]
+    [markQueued, schedulePush]
   );
 
   const addAttachment = useCallback<ShowroomContextValue['addAttachment']>(
@@ -526,10 +605,22 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
   // Backup, restore, demo data
   // ------------------------------------------------------------------
 
-  const exportBackup = useCallback(async () => {
-    const [attachments, audit_log] = await Promise.all([localDb.table_('attachments').toArray(), localDb.table_('audit_log').toArray()]);
-    return JSON.stringify({ app: 'scooter-showroom-pos', version: 1, exportedAt: nowIso(), data: { ...storeRef.current!.data, audit_log, attachments } });
+  // The backup is made a piece at a time; between pieces the screen handles key presses and
+  // redraws (see data/backup.ts). A message, not an idle callback or timer: those wait up to a
+  // second each when the window is minimised, which made a large backup take minutes.
+  const backupChunks = useCallback(() => {
+    const pause = () =>
+      new Promise<void>((res) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          channel.port1.close();
+          res();
+        };
+        channel.port2.postMessage(null);
+      });
+    return makeBackupChunks(storeRef.current!.data, pause, nowIso());
   }, []);
+  const exportBackup = useCallback(() => backupBlob(backupChunks()), [backupChunks]);
 
   const restoreBackup = useCallback(
     async (json: string) => {
@@ -540,23 +631,36 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
       } catch {
         throw new Error('This file is not a showroom backup.');
       }
-      if (parsed.app !== 'scooter-showroom-pos' || !parsed.data) throw new Error('This file is not a showroom backup.');
+      if (parsed.app !== BACKUP_APP || !parsed.data) throw new Error('This file is not a showroom backup.');
+      // Only rows missing here, or newer in the backup: work done after the backup is never undone.
       const changes: Change[] = [];
-      let count = 0;
+      let restored = 0;
+      let kept = 0;
       for (const t of SYNCED_TABLES) {
-        for (const row of parsed.data[t] || []) {
-          if (!row?.id) continue;
-          changes.push({ table: t as TableName, row: row as never });
-          count++;
+        const picked = await rowsToRestore(storeRef.current!, t, parsed.data[t] || [], !TABLE_BY_NAME[t]?.diskOnly);
+        for (const row of picked.rows) changes.push({ table: t as TableName, row: row as never });
+        restored += picked.rows.length;
+        kept += picked.kept;
+      }
+      if (changes.length) await commit(changes);
+      // Photos and documents: all in one go, not one save each.
+      const photos = await rowsToRestore(storeRef.current!, 'attachments', (parsed.data.attachments || []) as Row[], false);
+      kept += photos.kept;
+      if (photos.rows.length) {
+        let queued: string[] = [];
+        await localDb.transaction('rw', [localDb.table_('attachments'), localDb.outbox], async () => {
+          await localDb.table_('attachments').bulkPut(photos.rows);
+          if (CLOUD_ENABLED) queued = await queueRows([['attachments', photos.rows]], (key) => pendingKeys.current.has(key));
+        });
+        if (CLOUD_ENABLED) {
+          const added = markQueued(queued);
+          if (added) setSync((s) => ({ ...s, pending: s.pending + added }));
+          schedulePush();
         }
       }
-      await commit(changes);
-      for (const a of (parsed.data.attachments || []) as unknown as Attachment[]) {
-        if (a?.id) await saveAttachmentRow(a);
-      }
-      return count;
+      return { restored: restored + photos.rows.length, kept };
     },
-    [commit, saveAttachmentRow]
+    [commit, markQueued, schedulePush]
   );
 
   const eraseLocalData = useCallback(async () => {
@@ -574,7 +678,7 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
     await runDemo(actions, () => storeRef.current!.data, () => fresh().derived);
   }, [actions, fresh]);
 
-  const failedChanges = useCallback(async () => (await localDb.outbox.toArray()).filter((i) => i.failed), []);
+  const failedChanges = useCallback(() => failedItems(), []);
   const retryFailedChanges = useCallback(async () => {
     await retryFailed();
     await refreshOutboxCounts();
@@ -603,13 +707,14 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
     addAttachment,
     removeAttachment,
     exportBackup,
+    backupChunks,
     restoreBackup,
     eraseLocalData,
     loadDemoData,
     failedChanges,
     retryFailedChanges,
     discardFailedChange,
-  }), [actions, ready, data, settings, derived, syncNow, fresh, branchId, branches, accounts, loadAttachments, addAttachment, removeAttachment, exportBackup, restoreBackup, eraseLocalData, loadDemoData, failedChanges, retryFailedChanges, discardFailedChange]);
+  }), [actions, ready, data, settings, derived, syncNow, fresh, branchId, branches, accounts, loadAttachments, addAttachment, removeAttachment, exportBackup, backupChunks, restoreBackup, eraseLocalData, loadDemoData, failedChanges, retryFailedChanges, discardFailedChange]);
 
   const syncValue = useMemo<ShowroomSyncValue>(() => ({ sync, syncNow }), [sync, syncNow]);
 

@@ -262,7 +262,15 @@ export function ModelFormDialog({
               <Field label="Default purchase price (Rs)">
                 <NumberInput value={form.defaultPurchasePrice || ''} onChange={(n) => set({ defaultPurchasePrice: n })} min={0} />
               </Field>
-              <Field label="Sale price (Rs)" required>
+              <Field
+                label="Sale price (Rs)"
+                required
+                hint={
+                  form.salePrice && form.defaultPurchasePrice && Number(form.salePrice) < Number(form.defaultPurchasePrice)
+                    ? 'Lower than the purchase price: each scooter would sell at a loss.'
+                    : undefined
+                }
+              >
                 <NumberInput value={form.salePrice || ''} onChange={(n) => set({ salePrice: n })} min={0} />
               </Field>
               <Field label="Active">

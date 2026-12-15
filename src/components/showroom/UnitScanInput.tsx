@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { ScanLine } from 'lucide-react';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/input';
@@ -9,20 +9,22 @@ import { cn } from '@/lib/utils';
 import type { ScooterUnit, UnitStatus } from '@/types/showroom';
 import { UnitStatusBadge } from './common';
 
+const NO_IDS: string[] = [];
+
 /**
  * Scan (QR sticker or barcode scanner types the chassis number + Enter) or type a chassis/motor
  * number. Exact match on Enter picks the scooter; typing shows matching scooters to click.
  * With `browse`, clicking the empty box lists every scooter that can be picked, so staff can
  * choose from the list without typing anything.
  */
-export function UnitScanInput({
+export const UnitScanInput = memo(function UnitScanInput({
   onSelect,
   statuses = ['in_stock'],
   modelId,
   placeholder = 'Scan QR or type chassis / motor number',
   autoFocus,
   className,
-  excludeIds = [],
+  excludeIds = NO_IDS,
   browse,
 }: {
   onSelect: (u: ScooterUnit) => void;
@@ -39,12 +41,15 @@ export function UnitScanInput({
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const allowed = (u: ScooterUnit) => statuses.includes(u.status) && (!modelId || u.modelId === modelId) && !excludeIds.includes(u.id);
+  // A set, so leaving out thousands of scooters (another supplier's) does not slow the search down.
+  const excluded = useMemo(() => new Set(excludeIds), [excludeIds]);
+  const allowed = (u: ScooterUnit) => statuses.includes(u.status) && (!modelId || u.modelId === modelId) && !excluded.has(u.id);
 
   const matches = useMemo(() => {
     const t = normSerial(q);
     if (t.length < 2) {
-      if (!browse || t.length) return [];
+      // The pick list is made only while the box is open.
+      if (!browse || t.length || !focused) return [];
       const label = (u: ScooterUnit) => {
         const m = derived.modelById.get(u.modelId);
         return m ? `${m.brand} ${m.name}` : '';
@@ -67,8 +72,10 @@ export function UnitScanInput({
         );
       })
       .slice(0, 12);
+    // Not on every save: only when scooters or models change (the model map is updated in place,
+    // so `data.models` stands for it).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, data.units, derived, statuses.join(','), modelId, excludeIds.join(','), browse]);
+  }, [q, focused, data.units, data.models, derived.modelById, statuses.join(','), modelId, excluded, browse]);
 
   const pick = (u: ScooterUnit) => {
     onSelect(u);
@@ -145,4 +152,4 @@ export function UnitScanInput({
       )}
     </div>
   );
-}
+});

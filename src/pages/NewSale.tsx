@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRightLeft,
@@ -45,6 +45,7 @@ import { usePrintCtx } from '@/components/showroom/printing';
 import { PlanEditor } from '@/components/showroom/sales/PlanEditor';
 import { defaultPlanState, downPaymentOf, planPreviewOf, toPlanInput, type PlanState } from '@/components/showroom/sales/planState';
 import { PartSearch } from '@/components/showroom/sales/PartSearch';
+import { clearSaleDraft, readSaleDraft, writeSaleDraft } from '@/components/showroom/sales/saleDraft';
 import { ScooterCard } from '@/components/showroom/sales/ScooterCard';
 import { modelSpecs } from '@/components/showroom/sales/scooterSpecs';
 import { useShowroom } from '@/contexts/useShowroom';
@@ -55,7 +56,7 @@ import { customerCredit } from '@/lib/showroom/derive';
 import { fmtDate, newId, round2, rs, todayStr } from '@/lib/showroom/format';
 import { printReceipt, printSaleDoc, type SaleDoc } from '@/lib/showroom/print';
 import { cn } from '@/lib/utils';
-import type { PaymentMode, PaymentSplit } from '@/types/showroom';
+import type { Part, PaymentMode, PaymentSplit, ScooterUnit } from '@/types/showroom';
 
 interface PartLine {
   key: string;
@@ -111,41 +112,75 @@ type ExtraKey = 'parts' | 'free' | 'charges' | 'notes';
 
 export default function NewSale() {
   const { data, derived, settings, accounts, buildSaleLines, saleTotals, createSale, fresh } = useShowroom();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { ctx } = usePrintCtx();
   const sendWhatsApp = useReceiptWhatsApp();
 
-  const [customerId, setCustomerId] = useState(() => params.get('customer') || '');
-  const [mode, setMode] = useState<PaymentMode>(() => (params.get('mode') === 'booking' ? 'booking' : 'full'));
-  const [saleDate, setSaleDate] = useState(todayStr());
-  const [unitId, setUnitId] = useState('');
-  const [unitPrice, setUnitPrice] = useState(0);
-  const [unitDiscount, setUnitDiscount] = useState(0);
-  const [bookByModel, setBookByModel] = useState(false);
-  const [bookingModelId, setBookingModelId] = useState('');
-  const [bookingColor, setBookingColor] = useState('');
-  const [parts, setParts] = useState<PartLine[]>([]);
-  const [freeItems, setFreeItems] = useState<FreeLine[]>([]);
-  const [charges, setCharges] = useState<ChargeLine[]>([]);
-  const [discount, setDiscount] = useState(0);
-  const [regOn, setRegOn] = useState(false);
-  const [regFee, setRegFee] = useState(settings.registrationFee || 0);
-  const [plateCharge, setPlateCharge] = useState(settings.plateCharge || 0);
-  const [tradeInOn, setTradeInOn] = useState(false);
-  const [tradeIn, setTradeIn] = useState<TradeInState>(emptyTradeIn);
-  const [plan, setPlan] = useState<PlanState>(() => defaultPlanState(settings));
-  const [promisedDate, setPromisedDate] = useState('');
-  const [useCredit, setUseCredit] = useState(true);
-  const [splits, setSplits] = useState<PaymentSplit[]>(() => [defaultSplit(accounts, 0)]);
-  const [splitsTouched, setSplitsTouched] = useState(false);
-  const [paymentNote, setPaymentNote] = useState('');
-  const [notes, setNotes] = useState('');
+  // A sale left unsaved (reload, crash, restart) comes back, unless this page was opened for a
+  // particular customer or scooter.
+  const [draft] = useState(() => (params.get('customer') || params.get('unit') || params.get('mode') ? undefined : readSaleDraft(user?.id)));
+  const fromDraft = <T,>(key: string, fallback: T | (() => T)): T =>
+    draft && key in draft ? (draft[key] as T) : typeof fallback === 'function' ? (fallback as () => T)() : fallback;
+
+  const [customerId, setCustomerId] = useState(() => fromDraft('customerId', params.get('customer') || ''));
+  const [mode, setMode] = useState<PaymentMode>(() => fromDraft<PaymentMode>('mode', params.get('mode') === 'booking' ? 'booking' : 'full'));
+  const [saleDate, setSaleDate] = useState(() => fromDraft('saleDate', todayStr()));
+  const [unitId, setUnitId] = useState(() => fromDraft('unitId', ''));
+  const [unitPrice, setUnitPrice] = useState(() => fromDraft('unitPrice', 0));
+  const [unitDiscount, setUnitDiscount] = useState(() => fromDraft('unitDiscount', 0));
+  const [bookByModel, setBookByModel] = useState(() => fromDraft('bookByModel', false));
+  const [bookingModelId, setBookingModelId] = useState(() => fromDraft('bookingModelId', ''));
+  const [bookingColor, setBookingColor] = useState(() => fromDraft('bookingColor', ''));
+  const [parts, setParts] = useState<PartLine[]>(() => fromDraft<PartLine[]>('parts', []));
+  const [freeItems, setFreeItems] = useState<FreeLine[]>(() => fromDraft<FreeLine[]>('freeItems', []));
+  const [charges, setCharges] = useState<ChargeLine[]>(() => fromDraft<ChargeLine[]>('charges', []));
+  const [discount, setDiscount] = useState(() => fromDraft('discount', 0));
+  const [regOn, setRegOn] = useState(() => fromDraft('regOn', false));
+  const [regFee, setRegFee] = useState(() => fromDraft('regFee', settings.registrationFee || 0));
+  const [plateCharge, setPlateCharge] = useState(() => fromDraft('plateCharge', settings.plateCharge || 0));
+  const [tradeInOn, setTradeInOn] = useState(() => fromDraft('tradeInOn', false));
+  const [tradeIn, setTradeIn] = useState<TradeInState>(() => fromDraft<TradeInState>('tradeIn', emptyTradeIn));
+  const [plan, setPlan] = useState<PlanState>(() => fromDraft<PlanState>('plan', () => defaultPlanState(settings)));
+  const [promisedDate, setPromisedDate] = useState(() => fromDraft('promisedDate', ''));
+  const [useCredit, setUseCredit] = useState(() => fromDraft('useCredit', true));
+  const [splits, setSplits] = useState<PaymentSplit[]>(() => fromDraft<PaymentSplit[]>('splits', () => [defaultSplit(accounts, 0)]));
+  const [splitsTouched, setSplitsTouched] = useState(() => fromDraft('splitsTouched', false));
+  const [paymentNote, setPaymentNote] = useState(() => fromDraft('paymentNote', ''));
+  const [notes, setNotes] = useState(() => fromDraft('notes', ''));
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaleResult | null>(null);
-  const [opened, setOpened] = useState<Partial<Record<ExtraKey, boolean>>>({});
-  const [moreDetails, setMoreDetails] = useState(false);
+  const [opened, setOpened] = useState<Partial<Record<ExtraKey, boolean>>>(() => fromDraft<Partial<Record<ExtraKey, boolean>>>('opened', {}));
+  const [moreDetails, setMoreDetails] = useState(() => fromDraft('moreDetails', false));
+
+  // Kept on this PC as it is typed (see saleDraft.ts); dropped once saved. After Save the form
+  // still shows the saved sale until "Start again": that is not a draft (it must not come back).
+  const savedRef = useRef(false);
+  const started = !!(customerId || unitId || bookingModelId || parts.length || freeItems.length || charges.length || tradeInOn || notes);
+  useEffect(() => {
+    if (result || savedRef.current) return clearSaleDraft();
+    if (!started) return;
+    const t = window.setTimeout(
+      () =>
+        writeSaleDraft(user?.id, {
+          customerId, mode, saleDate, unitId, unitPrice, unitDiscount, bookByModel, bookingModelId, bookingColor, parts, freeItems, charges,
+          discount, regOn, regFee, plateCharge, tradeInOn, tradeIn, plan, promisedDate, useCredit, splits, splitsTouched, paymentNote, notes,
+          opened, moreDetails,
+        }),
+      300
+    );
+    return () => window.clearTimeout(t);
+  }, [
+    result, started, user?.id, customerId, mode, saleDate, unitId, unitPrice, unitDiscount, bookByModel, bookingModelId, bookingColor, parts,
+    freeItems, charges, discount, regOn, regFee, plateCharge, tradeInOn, tradeIn, plan, promisedDate, useCredit, splits, splitsTouched,
+    paymentNote, notes, opened, moreDetails,
+  ]);
+  useEffect(() => {
+    if (draft) toast.info('The sale you had not saved is back. Press "Start again" for a new one.', { duration: 6000 });
+    // Once, when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ?unit=<id> from the stock page.
   useEffect(() => {
@@ -221,34 +256,36 @@ export default function NewSale() {
 
   const customer = customerId ? derived.customerById.get(customerId) : undefined;
   const customerBalance = customerId ? derived.customerBalance.get(customerId) || 0 : 0;
-  const nothingToSell = calc.lines.filter((l) => l.kind !== 'charge').length === 0;
+  // Free gifts and charges go with a scooter or a part (a sale of only free items would be a Rs 0 bill).
+  const nothingToSell = !calc.lines.some((l) => l.kind === 'unit' || l.kind === 'part');
 
-  const pickUnit = (id: string, price: number) => {
-    setUnitId(id);
-    setUnitPrice(price);
+  // Kept the same between redraws, so the pickers are not drawn again while other fields are typed in.
+  const pickUnit = useCallback((u: ScooterUnit) => {
+    setUnitId(u.id);
+    setUnitPrice(u.salePrice);
     setUnitDiscount(0);
     setBookByModel(false);
-  };
+  }, []);
 
-  const addPart = (partId: string) => {
-    const part = derived.partById.get(partId);
-    if (!part) return;
+  const addPart = useCallback((part: Part) => {
     setParts((list) => {
-      const existing = list.find((l) => l.partId === partId);
-      if (existing) return list.map((l) => (l.partId === partId ? { ...l, qty: l.qty + 1 } : l));
-      return [...list, { key: newId(), partId, qty: 1, price: part.salePrice, discount: 0 }];
+      const existing = list.find((l) => l.partId === part.id);
+      if (existing) return list.map((l) => (l.partId === part.id ? { ...l, qty: l.qty + 1 } : l));
+      return [...list, { key: newId(), partId: part.id, qty: 1, price: part.salePrice, discount: 0 }];
     });
-  };
+  }, []);
 
-  const addFree = (partId: string) => {
+  const addFree = useCallback((part: Part) => {
     setFreeItems((list) => {
-      const existing = list.find((l) => l.partId === partId);
-      if (existing) return list.map((l) => (l.partId === partId ? { ...l, qty: l.qty + 1 } : l));
-      return [...list, { key: newId(), partId, qty: 1 }];
+      const existing = list.find((l) => l.partId === part.id);
+      if (existing) return list.map((l) => (l.partId === part.id ? { ...l, qty: l.qty + 1 } : l));
+      return [...list, { key: newId(), partId: part.id, qty: 1 }];
     });
-  };
+  }, []);
 
   const reset = () => {
+    clearSaleDraft();
+    savedRef.current = false;
     setCustomerId('');
     setMode('full');
     setSaleDate(todayStr());
@@ -289,7 +326,7 @@ export default function NewSale() {
       return;
     }
     if (nothingToSell) {
-      toast.error('Add a scooter or items to the sale.');
+      toast.error('Add a scooter or a part to the sale. Free gifts and charges go with one.');
       return;
     }
     if (useModelBooking && !bookingModelId) {
@@ -332,6 +369,7 @@ export default function NewSale() {
     try {
       const r = await createSale(input);
       toast.success(`${r.sale.status === 'booked' ? 'Booking' : 'Sale'} ${r.sale.number} saved`);
+      savedRef.current = true;
       setResult(r);
     } catch (err) {
       toast.error((err as Error).message);
@@ -484,7 +522,7 @@ export default function NewSale() {
               ) : (
                 <div className="space-y-2">
                   <UnitScanInput
-                    onSelect={(u) => pickUnit(u.id, u.salePrice)}
+                    onSelect={pickUnit}
                     browse
                     placeholder="Click here to choose a scooter, or scan its QR sticker"
                     className="[&_input]:h-12 [&_input]:text-base"
@@ -515,7 +553,7 @@ export default function NewSale() {
                     close('parts');
                   }}
                 >
-                  <PartSearch onPick={(p) => addPart(p.id)} placeholder="Type the part name, or scan its barcode" />
+                  <PartSearch onPick={addPart} placeholder="Type the part name, or scan its barcode" />
                   {parts.length > 0 && (
                     <div className="mt-3 space-y-2">
                       {parts.map((l) => {
@@ -559,7 +597,7 @@ export default function NewSale() {
                     close('free');
                   }}
                 >
-                  <PartSearch onPick={(p) => addFree(p.id)} placeholder="Type the item name, or scan its barcode" />
+                  <PartSearch onPick={addFree} placeholder="Type the item name, or scan its barcode" />
                   {freeItems.length > 0 && (
                     <div className="mt-3 space-y-2">
                       {freeItems.map((f) => {
