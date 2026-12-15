@@ -23,6 +23,7 @@ import appIcon from '@/assets/scooter-icon.svg';
 import { RecoverWithKeyForm, RecoveryKeyNotice, SetupForm } from '@/components/auth/LocalAuthForms';
 import { checkServer, type ServerState } from '@/data/cloudSync';
 import { cn } from '@/lib/utils';
+import { clearLoginFailures, loginPauseLeft, noteLoginFailure } from '@/lib/loginThrottle';
 
 const LOCAL_MODE = !import.meta.env.VITE_SUPABASE_URL;
 const PROJECT_REF = String(import.meta.env.VITE_SUPABASE_URL || '')
@@ -66,7 +67,7 @@ function ConnectionStatus() {
 
 export default function Login() {
   const { settings } = useShowroom();
-  const { login, resetPassword, needsSetup, isLoading } = useAuth();
+  const { login, needsSetup, isLoading } = useAuth();
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
@@ -82,25 +83,22 @@ export default function Login() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (forgot) {
-      if (!email) {
-        setError('Enter your email address.');
-        return;
-      }
-      setBusy(true);
-      const ok = await resetPassword(email);
-      setBusy(false);
-      if (ok) setForgot(false);
+    if (forgot) return;
+    const wait = loginPauseLeft();
+    if (wait) {
+      setError(`Too many wrong passwords. Try again in ${wait} seconds.`);
       return;
     }
     setBusy(true);
     const ok = await login(email, password);
     setBusy(false);
     if (ok) {
+      clearLoginFailures();
       toast.success('Welcome back');
       navigate('/dashboard');
     } else {
-      setError('Email or password is not correct.');
+      const pause = noteLoginFailure();
+      setError(pause ? `Email or password is not correct. Too many wrong tries: wait ${pause} seconds.` : 'Email or password is not correct.');
     }
   };
 
@@ -183,10 +181,13 @@ export default function Login() {
               )}
               <h2 className="text-[26px] font-semibold tracking-tight">{forgot ? 'Reset your password' : 'Sign in'}</h2>
               <p className="mt-1.5 text-[14px] text-muted-foreground">
-                {forgot ? 'Enter your email and we will send you a reset link.' : 'Enter your email and password.'}
+                {forgot
+                  ? 'Passwords are set by the Admin. Ask the Admin to give you a new one in Settings > Users. If you are the Admin, set a new password in the Supabase dashboard (Authentication > Users).'
+                  : 'Enter your email and password.'}
               </p>
             </div>
 
+            {!forgot && (
             <form onSubmit={submit} className="space-y-4">
               {error && (
                 <div className="flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-[13px] font-medium text-destructive">
@@ -254,10 +255,11 @@ export default function Login() {
               )}
               <Button type="submit" size="lg" className="w-full" disabled={busy}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                {forgot ? 'Send reset link' : 'Sign in'}
+                Sign in
                 {!busy && <ArrowRight className="h-4 w-4" />}
               </Button>
             </form>
+            )}
 
             {!forgot && !LOCAL_MODE && <ConnectionStatus />}
           </div>

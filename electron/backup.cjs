@@ -3,8 +3,10 @@ const fs = require('fs');
 const path = require('path');
 
 // Backup files of the showroom data, written by the desktop app when it runs on this computer only.
-// One file per day (written again during the day as work is saved); the newest KEEP days stay.
-const FILE_RE = /^showroom-backup-(\d{4}-\d{2}-\d{2})\.json$/;
+// One file per day (written again during the day as work is saved); the newest KEEP files stay.
+// A labelled file (showroom-backup-2026-12-15-before-restore.json) is a copy taken before a restore.
+const FILE_RE = /^showroom-backup-(\d{4}-\d{2}-\d{2})(?:-([a-z-]{1,20}))?\.json$/;
+const LABEL_RE = /^[a-z-]{1,20}$/;
 const KEEP = 10;
 
 function settingsFile() {
@@ -36,13 +38,17 @@ async function listBackups(folder) {
     names.map(async (name) => {
       try {
         const st = await fs.promises.stat(path.join(folder, name));
-        return { name, day: FILE_RE.exec(name)[1], size: st.size, savedAt: st.mtime.toISOString() };
+        const m = FILE_RE.exec(name);
+        return { name, day: m[1], label: m[2] || undefined, size: st.size, savedAt: st.mtime.toISOString() };
       } catch {
         return null;
       }
     })
   );
-  return files.filter(Boolean).sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+  // Newest first: by day, then by when the file was written (a before-restore copy and the day's file).
+  return files
+    .filter(Boolean)
+    .sort((a, b) => (a.day !== b.day ? (a.day < b.day ? 1 : -1) : a.savedAt < b.savedAt ? 1 : a.savedAt > b.savedAt ? -1 : 0));
 }
 
 async function status() {
@@ -50,27 +56,86 @@ async function status() {
   return { folder, isDefault: folder === defaultFolder(), backups: await listBackups(folder) };
 }
 
-async function save(day, text) {
+// A backup is sent in pieces as the app makes it (one large text would freeze the app). The pieces
+// go into a temporary file beside the day's file, which it replaces only once the last piece is in,
+// so a power cut or a closed app never leaves a half-written backup.
+const TMP_RE = /^showroom-backup-.*\.tmp$/;
+/** A backup not finished after this long was abandoned (e.g. the app window was reloaded). */
+const ABANDONED_MS = 15 * 60 * 1000;
+const jobs = new Map();
+let nextJob = 1;
+
+async function dropJob(id) {
+  const job = jobs.get(id);
+  if (!job) return;
+  jobs.delete(id);
+  await job.handle.close().catch(() => undefined);
+  await fs.promises.unlink(job.tmp).catch(() => undefined);
+}
+
+async function begin(day, label) {
   if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('Wrong backup date');
-  if (typeof text !== 'string' || !text.startsWith('{')) throw new Error('Wrong backup data');
+  if (label !== undefined && label !== null && (typeof label !== 'string' || !LABEL_RE.test(label))) throw new Error('Wrong backup name');
+  for (const [id, job] of jobs) if (Date.now() - job.touched > ABANDONED_MS) await dropJob(id);
   const folder = backupFolder();
   await fs.promises.mkdir(folder, { recursive: true });
-  const file = path.join(folder, `showroom-backup-${day}.json`);
-  // Written beside the old file first, so a power cut never leaves a half-written backup.
-  const tmp = `${file}.tmp`;
-  await fs.promises.writeFile(tmp, text, 'utf8');
+  // Temporary files left by a backup that never finished.
+  const open = new Set([...jobs.values()].map((j) => path.basename(j.tmp)));
+  for (const name of await fs.promises.readdir(folder).catch(() => [])) {
+    if (TMP_RE.test(name) && !open.has(name)) await fs.promises.unlink(path.join(folder, name)).catch(() => undefined);
+  }
+  const file = path.join(folder, `showroom-backup-${day}${label ? `-${label}` : ''}.json`);
+  const id = nextJob++;
+  const tmp = `${file}.${process.pid}-${id}.tmp`;
+  const handle = await fs.promises.open(tmp, 'w');
+  jobs.set(id, { folder, file, tmp, handle, started: false, touched: Date.now() });
+  return id;
+}
+
+async function append(id, text) {
+  const job = jobs.get(id);
+  if (!job) throw new Error('This backup is no longer being written');
+  if (typeof text !== 'string' || (!job.started && !text.startsWith('{'))) {
+    await dropJob(id);
+    throw new Error('Wrong backup data');
+  }
+  job.started = true;
+  job.touched = Date.now();
+  await job.handle.write(text, null, 'utf8');
+}
+
+async function finish(id) {
+  const job = jobs.get(id);
+  if (!job) throw new Error('This backup is no longer being written');
+  if (!job.started) {
+    await dropJob(id);
+    throw new Error('Wrong backup data');
+  }
+  jobs.delete(id);
   try {
-    await fs.promises.rename(tmp, file);
+    await job.handle.sync();
+    await job.handle.close();
+  } catch (err) {
+    await job.handle.close().catch(() => undefined);
+    await fs.promises.unlink(job.tmp).catch(() => undefined);
+    throw err;
+  }
+  try {
+    await fs.promises.rename(job.tmp, job.file);
   } catch {
     // The old file is held open by another program (e.g. antivirus): write over it instead.
-    await fs.promises.writeFile(file, text, 'utf8');
-    await fs.promises.unlink(tmp).catch(() => undefined);
+    await fs.promises.copyFile(job.tmp, job.file);
+    await fs.promises.unlink(job.tmp).catch(() => undefined);
   }
-  const all = await listBackups(folder);
+  const all = await listBackups(job.folder);
   for (const old of all.slice(KEEP)) {
-    await fs.promises.unlink(path.join(folder, old.name)).catch(() => undefined);
+    await fs.promises.unlink(path.join(job.folder, old.name)).catch(() => undefined);
   }
   return status();
+}
+
+async function cancel(id) {
+  await dropJob(id);
 }
 
 async function openFolder() {
@@ -101,4 +166,4 @@ async function chooseFolder(win) {
   return status();
 }
 
-module.exports = { status, save, openFolder, chooseFolder };
+module.exports = { status, begin, append, finish, cancel, openFolder, chooseFolder };

@@ -72,10 +72,14 @@ export interface ActionCtx {
   settings(): ShowroomSettings;
   actor(): Actor;
   branchId(): string;
+  /** This PC's letter in document numbers (cloud mode, see pcCode.ts); empty on a single PC. */
+  pcCode(): string;
   commit(changes: Change[]): Promise<void>;
 }
 
 const EPS = 0.5;
+/** A sale price more than this many times the list price is taken as a typing or scanning slip. */
+const PRICE_SLIP_FACTOR = 5;
 
 function fail(message: string): never {
   throw new Error(message);
@@ -127,24 +131,26 @@ export function createActions(ctx: ActionCtx) {
     if (!allowed) fail(`Your role (${ctx.actor().role}) cannot ${what}.`);
   };
 
+  // With several PCs each number carries this PC's letter (S-A00012), so two PCs never make the same one.
+  const next = (table: TableName, kind: string, ahead = 1) => nextDocNumber(ctx.derived(), table, kind + ctx.pcCode(), ahead);
   const numbers = {
     // The highest number used so far is kept up to date as documents are saved: no list is searched.
-    sale: () => nextDocNumber(ctx.derived(), 'sales', 'S-'),
-    receipt: () => nextDocNumber(ctx.derived(), 'payments', 'R-'),
-    voucher: () => nextDocNumber(ctx.derived(), 'payments', 'PV-'),
-    reversal: () => nextDocNumber(ctx.derived(), 'payments', 'RV-'),
-    tradeIn: () => nextDocNumber(ctx.derived(), 'payments', 'TI-'),
-    credit: () => nextDocNumber(ctx.derived(), 'payments', 'CA-'),
-    purchase: () => nextDocNumber(ctx.derived(), 'purchase_invoices', 'PI-'),
-    purchaseReturn: () => nextDocNumber(ctx.derived(), 'purchase_returns', 'PR-'),
-    expense: () => nextDocNumber(ctx.derived(), 'expenses', 'EX-'),
-    warrantyClaim: () => nextDocNumber(ctx.derived(), 'warranty_claims', 'WC-'),
+    sale: () => next('sales', 'S-'),
+    receipt: () => next('payments', 'R-'),
+    voucher: () => next('payments', 'PV-'),
+    reversal: () => next('payments', 'RV-'),
+    tradeIn: () => next('payments', 'TI-'),
+    credit: () => next('payments', 'CA-'),
+    purchase: () => next('purchase_invoices', 'PI-'),
+    purchaseReturn: () => next('purchase_returns', 'PR-'),
+    expense: () => next('expenses', 'EX-'),
+    warrantyClaim: () => next('warranty_claims', 'WC-'),
   };
 
   /** Reserves numbers for several documents made in one go (they are not saved yet). */
-  const numberSeq = (table: TableName, prefix: string) => {
+  const numberSeq = (table: TableName, kind: string) => {
     let ahead = 0;
-    return () => nextDocNumber(ctx.derived(), table, prefix, ++ahead);
+    return () => next(table, kind, ++ahead);
   };
 
   const findUnitByNumber = (value: string, exceptId?: string): ScooterUnit | undefined => {
@@ -181,6 +187,8 @@ export function createActions(ctx: ActionCtx) {
     if (!brand) fail('Brand is required.');
     if (!name) fail('Model name is required.');
     const existing = input.id ? ctx.derived().modelById.get(input.id) : undefined;
+    // An empty price box reads as 0: never save a model that would sell for nothing.
+    if (!(Number(input.salePrice ?? existing?.salePrice ?? 0) > 0)) fail('Enter the sale price of this model.');
     const dup = live(ctx.data().models).find(
       (m) => m.id !== input.id && m.brand.toLowerCase() === brand.toLowerCase() && m.name.toLowerCase() === name.toLowerCase()
     );
@@ -249,6 +257,7 @@ export function createActions(ctx: ActionCtx) {
     const name = input.name?.trim();
     if (!name) fail('Part name is required.');
     const existing = input.id ? ctx.derived().partById.get(input.id) : undefined;
+    if (!(Number(input.salePrice ?? existing?.salePrice ?? 0) > 0)) fail('Enter the sale price of this part.');
     const sku = (input.sku ?? existing?.sku ?? '').trim().toUpperCase() || `P-${Date.now().toString(36).toUpperCase()}`;
     const barcode = (input.barcode ?? existing?.barcode ?? '').trim() || undefined;
     const parts = live(ctx.data().parts).filter((p) => p.id !== input.id);
@@ -881,6 +890,21 @@ export function createActions(ctx: ActionCtx) {
     return { subtotal, discount, chargesTotal, base, markupAmount: round2(markupAmount), total: round2(base + markupAmount) };
   }
 
+  /**
+   * A price far above the list price is almost always a slip (a barcode scanned into the price
+   * box, an extra zero). It is refused rather than saved.
+   */
+  function checkPrices(lines: SaleLine[]) {
+    const d = ctx.derived();
+    for (const l of lines) {
+      if (l.kind !== 'unit' && l.kind !== 'part') continue;
+      const list = l.kind === 'part' ? d.partById.get(l.partId || '')?.salePrice : l.unitId ? d.unitById.get(l.unitId)?.salePrice : d.modelById.get(l.modelId || '')?.salePrice;
+      if (list && list > 0 && l.price > list * PRICE_SLIP_FACTOR) {
+        fail(`The price of ${l.description} (${l.price.toLocaleString('en-PK')}) is more than ${PRICE_SLIP_FACTOR} times its list price. Check it.`);
+      }
+    }
+  }
+
   function checkPartStock(lines: SaleLine[]) {
     const d = ctx.derived();
     const need_ = new Map<string, number>();
@@ -989,7 +1013,9 @@ export function createActions(ctx: ActionCtx) {
       charges: input.charges,
       registration: input.registration,
     });
-    if (!lines.length) fail('Add a scooter or items to the sale.');
+    // Free gifts and charges go with something sold: a sale of only free items would be a Rs 0 bill.
+    if (!lines.some((l) => l.kind === 'unit' || l.kind === 'part')) fail('Add a scooter or a part to the sale. Free gifts and charges go with one.');
+    checkPrices(lines);
     if (!isBooking) checkPartStock(lines);
     if (input.paymentMode === 'installment' && !input.plan) fail('Set up the installment plan.');
     if (input.paymentMode === 'installment' && !unit) fail('Installment plans are for scooter sales.');

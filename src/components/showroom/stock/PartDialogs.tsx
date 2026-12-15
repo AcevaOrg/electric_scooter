@@ -77,7 +77,11 @@ export function PartFormDialog({
           <Field label="Cost (Rs)">
             <NumberInput value={form.unitCost ?? 0} onChange={(n) => set({ unitCost: n })} min={0} />
           </Field>
-          <Field label="Sale price (Rs)">
+          <Field
+            label="Sale price (Rs)"
+            required
+            hint={form.salePrice && form.unitCost && Number(form.salePrice) < Number(form.unitCost) ? 'Lower than the cost: each one would sell at a loss.' : undefined}
+          >
             <NumberInput value={form.salePrice ?? 0} onChange={(n) => set({ salePrice: n })} min={0} />
           </Field>
           {!part && (

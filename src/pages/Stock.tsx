@@ -530,16 +530,27 @@ function PartsTab() {
   const [adjusting, setAdjusting] = useState<Part | null>(null);
   const [deleting, setDeleting] = useState<Part | null>(null);
 
-  const parts = data.parts.filter((p) => !p.isDeleted);
-  const categories = Array.from(new Set(parts.map((p) => p.category))).sort();
-  const t = q.trim().toLowerCase();
-  const rows = parts
-    .filter((p) => category === ANY || p.category === category)
-    .filter((p) => !t || `${p.name} ${p.sku} ${p.barcode || ''}`.toLowerCase().includes(t))
-    .filter((p) => !lowOnly || (derived.partQty.get(p.id) || 0) <= p.minQty)
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const lowCount = parts.filter((p) => p.isActive !== false && (derived.partQty.get(p.id) || 0) <= p.minQty).length;
-  const value = parts.reduce((s, p) => s + Math.max(0, derived.partQty.get(p.id) || 0) * p.unitCost, 0);
+  // The list, sorted once per save; typing in the search box only filters it. (`derived` is new
+  // after every save, while the stock map inside it is updated in place.)
+  const { parts, categories, lowCount, value } = useMemo(() => {
+    const parts = data.parts.filter((p) => !p.isDeleted).sort((a, b) => a.name.localeCompare(b.name));
+    const qty = (p: Part) => derived.partQty.get(p.id) || 0;
+    return {
+      parts,
+      categories: Array.from(new Set(parts.map((p) => p.category))).sort(),
+      lowCount: parts.filter((p) => p.isActive !== false && qty(p) <= p.minQty).length,
+      value: parts.reduce((s, p) => s + Math.max(0, qty(p)) * p.unitCost, 0),
+    };
+  }, [data.parts, derived]);
+  const rows = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return parts.filter(
+      (p) =>
+        (category === ANY || p.category === category) &&
+        (!t || `${p.name} ${p.sku} ${p.barcode || ''}`.toLowerCase().includes(t)) &&
+        (!lowOnly || (derived.partQty.get(p.id) || 0) <= p.minQty)
+    );
+  }, [parts, q, category, lowOnly, derived]);
 
   const remove = async () => {
     if (!deleting) return;

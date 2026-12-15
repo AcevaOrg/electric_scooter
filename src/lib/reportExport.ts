@@ -42,8 +42,11 @@ export function formatCell(fmt: CellFormat | undefined, value: string | number |
 
 export const isNumericFormat = (fmt?: CellFormat) => fmt === 'money' || fmt === 'number' || fmt === 'percent';
 
-function csvField(value: string | number | null | undefined): string {
-  const s = value === null || value === undefined ? '' : String(value);
+export function csvField(value: string | number | null | undefined): string {
+  let s = value === null || value === undefined ? '' : String(value);
+  // Text that Excel would run as a formula (a note typed as "=HYPERLINK(...)") is kept as text by
+  // a leading apostrophe. Numbers stay numbers (a negative amount is a number, not text).
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

@@ -34,6 +34,14 @@ function positionsOf(store: { positions: Map<string, Map<string, number>> }, dat
   return map;
 }
 
+/** The row with this id as held in memory, if any. */
+export function rowOf(store: Store, table: string, id: string): Row | undefined {
+  const rows = (store.data as unknown as Record<string, Row[] | undefined>)[table];
+  if (!rows) return undefined;
+  const at = positionsOf(store, store.data, table).get(id);
+  return at === undefined ? undefined : rows[at];
+}
+
 /**
  * Makes the row positions of one more table, so the first save after opening the app does not
  * have to. Returns false when all are made. Meant to be called while the app is idle.

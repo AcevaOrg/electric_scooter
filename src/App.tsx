@@ -155,7 +155,7 @@ const App = () => (
     <ThemeProvider>
       <TooltipProvider>
         <Toaster />
-        <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <HashRouter>
           <AuthProvider>
             <ShowroomProvider>
               <AppRoutes />

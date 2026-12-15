@@ -4,6 +4,7 @@ import { CloudOff } from 'lucide-react';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroomSync } from '@/contexts/useShowroom';
 import { AUTO_BACKUP } from '@/lib/desktopBackup';
+import { IdleLock } from './IdleLock';
 import { AutoBackup } from './AutoBackup';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
@@ -23,6 +24,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-screen overflow-hidden bg-background">
       {AUTO_BACKUP && <AutoBackup />}
+      <IdleLock />
       <Sidebar open={menuOpen} onClose={closeMenu} />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onMenu={openMenu} />

@@ -13,7 +13,7 @@ const CHECK_EVERY_MS = 30 * 60_000;
  * Renders nothing; it is its own component so data changes do not re-draw the layout.
  */
 export function AutoBackup() {
-  const { ready, data, exportBackup } = useShowroom();
+  const { ready, data, backupChunks } = useShowroom();
   const changed = useRef(false);
   const seenData = useRef(data);
 
@@ -35,10 +35,10 @@ export function AutoBackup() {
       try {
         if (!changed.current) {
           const status = await desktopBackup.status();
-          if (status.backups.some((b) => b.day === todayStr())) return;
+          if (status.backups.some((b) => b.day === todayStr() && !b.label)) return;
         }
         changed.current = false;
-        await saveBackupNow(exportBackup);
+        await saveBackupNow(backupChunks);
       } catch (err) {
         changed.current = true;
         if (!warned) {
@@ -55,7 +55,7 @@ export function AutoBackup() {
       window.clearTimeout(first);
       window.clearInterval(every);
     };
-  }, [ready, exportBackup]);
+  }, [ready, backupChunks]);
 
   return null;
 }

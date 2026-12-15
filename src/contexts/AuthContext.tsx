@@ -5,6 +5,7 @@ import { createClient, type User as SupabaseAuthUser } from '@supabase/supabase-
 import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
 import { AuthContext } from './AuthContextValue';
+import { rememberUnlock, setLockedFor } from '@/lib/screenLock';
 import {
   findAccount,
   makeRecoveryKey,
@@ -534,6 +535,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (data?.user) {
         const isStaff = await loadUserProfile(data.user.id, data.user.email || email, data.user);
         if (!isStaff) return false;
+        // Lets the screen lock check this password later without internet (a hash, see screenLock.ts).
+        void rememberUnlock(data.user.id, password).catch(() => undefined);
       } else {
         toast.error('Login succeeded but no user session was returned.');
         return false;
@@ -572,6 +575,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = async () => {
     // Clear any on-screen messages (e.g. a sync in progress) so none are left over on the login screen.
     toast.dismiss();
+    setLockedFor(null);
     // Forget the saved profile first so the app can never reopen as this user after sign-out.
     clearCachedProfile();
     setUser(null);
@@ -603,29 +607,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const resetPassword = async (email: string): Promise<boolean> => {
     setIsLoading(true);
 
-    if (IS_LOCAL_MODE) {
-      // Passwords are never shown. Staff ask the Admin; the Admin uses the recovery key (recoverPassword).
-      toast.info('Ask the Admin to set a new password in Settings > Users.');
-      setIsLoading(false);
-      return false;
-    }
-
-    try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: window.location.origin + '/login',
-      });
-      if (error) {
-        toast.error(error.message);
-        return false;
-      }
-      toast.success('Password reset link sent to your email.');
-      return true;
-    } catch (err) {
-      toast.error('Failed to send reset email. Please try again.');
-      return false;
-    } finally {
-      setIsLoading(false);
-    }
+    // No email links: in the desktop app a link would open a file:// address that does not exist,
+    // and the app has no screen for one anyway. The Admin sets new passwords (Settings > Users, or
+    // the recovery key on a local PC); an Admin of the cloud database uses the Supabase dashboard.
+    void email;
+    toast.info('Ask the Admin to set a new password in Settings > Users.');
+    setIsLoading(false);
+    return false;
   };
 
   // ----------------------------------------------------------

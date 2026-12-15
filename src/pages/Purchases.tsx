@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Package, Plus, Search, Trash2, Undo2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -309,9 +309,15 @@ function PurchaseReturnDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     }
   }
 
-  const suppliers = data.suppliers.filter((s) => !s.isDeleted).sort((a, b) => a.name.localeCompare(b.name));
-  const partsList = data.parts.filter((p) => !p.isDeleted).sort((a, b) => a.name.localeCompare(b.name));
-  const supplierUnitIds = data.units.filter((u) => !u.isDeleted && u.supplierId !== supplierId).map((u) => u.id);
+  // Worked out when the lists or the chosen supplier change, not on every key press.
+  const suppliers = useMemo(() => data.suppliers.filter((s) => !s.isDeleted).sort((a, b) => a.name.localeCompare(b.name)), [data.suppliers]);
+  const partsList = useMemo(() => data.parts.filter((p) => !p.isDeleted).sort((a, b) => a.name.localeCompare(b.name)), [data.parts]);
+  // Scooters that cannot be returned to this supplier: other suppliers' and those already listed.
+  const notReturnable = useMemo(
+    () => [...units.map((u) => u.id), ...data.units.filter((u) => !u.isDeleted && u.supplierId !== supplierId).map((u) => u.id)],
+    [units, data.units, supplierId]
+  );
+  const addUnit = useCallback((u: ScooterUnit) => setUnits((list) => [...list, u]), []);
   const defaultAmount = round2(units.reduce((s, u) => s + u.purchaseCost, 0) + parts.reduce((s, p) => s + p.qty * p.unitCost, 0));
   const finalAmount = amount ?? defaultAmount;
 
@@ -373,9 +379,9 @@ function PurchaseReturnDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <p className="text-sm font-medium">Scooters</p>
             <UnitScanInput
               statuses={['in_stock']}
-              excludeIds={[...units.map((u) => u.id), ...supplierUnitIds]}
+              excludeIds={notReturnable}
               placeholder="Scan or type chassis number (this supplier's scooters in stock)"
-              onSelect={(u) => setUnits((list) => [...list, u])}
+              onSelect={addUnit}
             />
             {units.map((u) => {
               const m = derived.modelById.get(u.modelId);

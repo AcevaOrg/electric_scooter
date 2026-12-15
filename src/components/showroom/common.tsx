@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -10,6 +11,7 @@ import { SALE_STATUS_LABEL, UNIT_STATUS_LABEL } from '@/lib/showroom/derive';
 import type { RegistrationStatus, SaleStatus, UnitStatus, WarrantyClaimStatus } from '@/types/showroom';
 import { CLAIM_STATUS_LABEL } from '@/lib/showroom/warranty';
 import { useShowroom } from '@/contexts/useShowroom';
+import { createScanGuard, type ScanGuard } from '@/lib/scanGuard';
 
 export function PageHeader({ title, subtitle, actions, icon }: { title: string; subtitle?: ReactNode; actions?: ReactNode; icon?: ReactNode }) {
   return (
@@ -219,7 +221,10 @@ export function Field({ label, children, hint, className, required }: { label: s
   );
 }
 
-/** Number input that keeps the typed text and reports a number. */
+/**
+ * Number input that keeps the typed text and reports a number. A barcode or QR scan that lands in
+ * it by mistake (fast typing ending in Enter) is undone instead of becoming the amount.
+ */
 export function NumberInput({
   value,
   onChange,
@@ -239,10 +244,23 @@ export function NumberInput({
   disabled?: boolean;
   autoFocus?: boolean;
 }) {
+  const guard = useRef<ScanGuard | null>(null);
+  const before = useRef(0);
   return (
     <Input
       type="number"
       inputMode="decimal"
+      onKeyDown={(e) => {
+        guard.current ??= createScanGuard();
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          // The amount before this run of typing, to put back if the run turns out to be a scan.
+          if (guard.current.key(e.timeStamp)) before.current = Number(value) || 0;
+        } else if (e.key === 'Enter' && guard.current.enter(e.timeStamp)) {
+          e.preventDefault();
+          onChange(before.current);
+          toast.warning('That was a barcode scan, so it was not used as an amount.');
+        }
+      }}
       value={value === undefined || Number.isNaN(value) ? '' : value}
       min={min}
       step={step ?? 'any'}

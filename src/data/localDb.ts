@@ -8,10 +8,12 @@ export interface OutboxItem {
   rowId: string;
   row: Record<string, unknown>;
   createdAt: string;
+  /** Rows saved together (one sale with its payments, ...) share this, and are uploaded together. */
+  batch?: string;
   attempts: number;
   lastError?: string;
-  /** Set when the server rejected the change (not a network problem). */
-  failed?: boolean;
+  /** 1 when the server rejected the change (not a network problem). A number so it can be indexed. */
+  failed?: 1;
 }
 
 export interface MetaItem {
@@ -45,7 +47,9 @@ class ShowroomLocalDb extends Dexie {
   journal!: Table<{ seq?: number; table: string; id: string }, number>;
 
   constructor() {
-    super(localDbName());
+    // 'strict': a save counts as done only once it is on the disk, so a power cut right after a
+    // sale cannot lose it (the browser's default may report it done while it is still in memory).
+    super(localDbName(), { chromeTransactionDurability: 'strict' });
     const stores: Record<string, string> = {};
     for (const t of TABLES) {
       stores[t.name] = t.name === 'attachments' ? 'id, [ownerType+ownerId]' : 'id';
@@ -59,6 +63,19 @@ class ShowroomLocalDb extends Dexie {
     this.version(2).stores(indexed);
     // Version 3: the quick-start copy and its journal.
     this.version(3).stores({ snapshot: '', journal: '++seq' });
+    // Version 4: the upload queue is looked up by row (one waiting copy per row) and by refusal,
+    // so it is never read whole. `failed` was true/false, which IndexedDB cannot index.
+    this.version(4)
+      .stores({ outbox: '++seq, table, rowId, [table+rowId], failed' })
+      .upgrade((tx) =>
+        tx
+          .table('outbox')
+          .toCollection()
+          .modify((item: { failed?: unknown }) => {
+            if (item.failed) item.failed = 1;
+            else delete item.failed;
+          })
+      );
   }
 
   table_(name: string): Table<AnyRow, string> {

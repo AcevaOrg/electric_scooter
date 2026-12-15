@@ -25,6 +25,8 @@ import { addPeriods } from './installments';
 import { amountInWords, dayOf, fmtDate, fmtDateTime, num, rs } from './format';
 import { label as L, methodLabel, modeLabel, type LabelKey } from './printLabels';
 import { ACEVA_LOGO } from './acevaLogo';
+import urdu400 from '@fontsource/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-400-normal.woff2?url';
+import urdu700 from '@fontsource/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-700-normal.woff2?url';
 
 export interface PrintCtx {
   data: ShowroomData;
@@ -193,6 +195,20 @@ interface PageArgs {
   framed?: boolean;
 }
 
+/**
+ * The Urdu font, shipped with the app: printouts look the same without internet (it used to come
+ * from Google Fonts, which an offline PC could not reach).
+ */
+function urduFontCss(): string {
+  const at = (file: string) => (typeof document === 'undefined' ? file : new URL(file, document.baseURI).href);
+  return [
+    [urdu400, 400],
+    [urdu700, 700],
+  ]
+    .map(([file, weight]) => `@font-face { font-family: 'Noto Nastaliq Urdu'; font-style: normal; font-weight: ${weight}; font-display: block; src: url('${at(String(file))}') format('woff2'); }`)
+    .join(' ');
+}
+
 /** The full page for a printout (also used to preview printouts outside the app). */
 export function documentHtml(args: PageArgs): string {
   const rtl = args.lang === 'ur';
@@ -202,8 +218,7 @@ export function documentHtml(args: PageArgs): string {
     : args.body;
   return `<!doctype html><html lang="${rtl ? 'ur' : 'en'}" dir="${rtl ? 'rtl' : 'ltr'}"><head><meta charset="utf-8">
 <title>${esc(args.title)}</title>
-${rtl ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;700&display=swap">` : ''}
-<style>${PAGE_CSS}${args.css || ''}</style></head>
+<style>${rtl ? urduFontCss() : ''}${PAGE_CSS}${args.css || ''}</style></head>
 <body class="${rtl ? 'ur' : 'en'}${framed ? ' framed' : ''}">${body}</body></html>`;
 }
 
