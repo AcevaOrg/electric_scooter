@@ -264,7 +264,7 @@ export function ReceivePaymentDialog({
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button className="bg-emerald-600 text-white hover:bg-emerald-500" size="lg" onClick={() => void submit()} disabled={busy || amount <= 0}>
+              <Button size="lg" onClick={() => void submit()} disabled={busy || amount <= 0}>
                 Save payment {amount > 0 ? rs(amount) : ''}
               </Button>
             </>

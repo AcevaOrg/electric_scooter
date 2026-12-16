@@ -607,7 +607,7 @@ export default function NewPurchase() {
               Pay the supplier now
             </label>
             {payNow && <PaymentSplitsEditor value={splits} onChange={setSplits} target={invoiceTotal} compact />}
-            <Button className="h-14 w-full bg-emerald-600 text-[17px] font-bold text-white hover:bg-emerald-500" onClick={() => void save()} disabled={busy || !lines.length}>
+            <Button className="h-14 w-full text-[17px] font-bold" onClick={() => void save()} disabled={busy || !lines.length}>
               Save {scooterCount ? `${scooterCount} scooter${scooterCount === 1 ? '' : 's'}` : 'stock'}
             </Button>
           </CardContent>

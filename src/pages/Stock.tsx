@@ -311,7 +311,7 @@ function ScootersTab() {
                       <div className="flex justify-end gap-1.5">
                         {u.status === 'in_stock' && can.sell && (
                           <>
-                            <Button size="sm" className="bg-emerald-600 text-white hover:bg-emerald-500" onClick={() => navigate(`/sale?unit=${u.id}`)}>
+                            <Button size="sm" onClick={() => navigate(`/sale?unit=${u.id}`)}>
                               <ShoppingCart className="h-4 w-4" /> Sell
                             </Button>
                             <Button size="sm" variant="outline" onClick={() => navigate(`/sale?unit=${u.id}&mode=booking`)} title="Book for a customer">
