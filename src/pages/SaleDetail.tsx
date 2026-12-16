@@ -153,7 +153,7 @@ export default function SaleDetail() {
         actions={
           <>
             {isOpen && can.receivePayments && (fin?.balance || 0) > 0 && (
-              <Button className="bg-emerald-600 text-white hover:bg-emerald-500" onClick={() => setReceiveOpen(true)}>
+              <Button onClick={() => setReceiveOpen(true)}>
                 <Wallet className="h-4 w-4" /> Collect payment
               </Button>
             )}

@@ -140,7 +140,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose }: { open: boolean;
               }}
               className={cn(
                 'flex h-12 w-full items-center justify-center gap-2.5 rounded-xl text-[16px] font-semibold text-white shadow-lg transition-colors',
-                pathname === '/sale' ? 'bg-emerald-600 ring-2 ring-emerald-300/60' : 'bg-emerald-600 hover:bg-emerald-500'
+                pathname === '/sale' ? 'bg-primary ring-2 ring-white/40' : 'bg-primary hover:bg-primary/90'
               )}
             >
               <ShoppingCart className="h-5 w-5" /> New sale

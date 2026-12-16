@@ -856,7 +856,7 @@ export default function NewSale() {
 
               <div className="space-y-2">
                 <Button
-                  className="h-14 w-full bg-emerald-600 text-[17px] font-bold text-white hover:bg-emerald-500"
+                  className="h-14 w-full text-[17px] font-bold"
                   onClick={() => void submit()}
                   disabled={busy || !customerId || nothingToSell}
                 >
@@ -1035,7 +1035,7 @@ function ResultBody({
         <Button variant="outline" onClick={onOpen}>
           Open this {isBooking ? 'booking' : 'sale'}
         </Button>
-        <Button className="bg-emerald-600 text-white hover:bg-emerald-500" onClick={onNew}>
+        <Button onClick={onNew}>
           <Plus className="h-4 w-4" /> Next sale
         </Button>
       </DialogFooter>

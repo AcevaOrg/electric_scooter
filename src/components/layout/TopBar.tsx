@@ -71,7 +71,7 @@ export const TopBar = memo(function TopBar({ onMenu }: { onMenu: () => void }) {
         <SyncStatus />
         {/* Big screens have New sale at the top of the menu; tablets and phones get it here. */}
         {can.sell && pathname !== '/sale' && (
-          <Button className="hidden bg-emerald-600 text-white hover:bg-emerald-500 sm:inline-flex lg:hidden" onClick={() => navigate('/sale')}>
+          <Button className="hidden sm:inline-flex lg:hidden" onClick={() => navigate('/sale')}>
             <Plus className="h-4 w-4" /> New sale
           </Button>
         )}

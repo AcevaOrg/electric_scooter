@@ -142,7 +142,7 @@ export default function Sales() {
                   <CalendarClock className="h-4 w-4" /> New booking
                 </Link>
               </Button>
-              <Button asChild className="bg-emerald-600 text-white hover:bg-emerald-500">
+              <Button asChild>
                 <Link to="/sale">
                   <Plus className="h-4 w-4" /> New sale
                 </Link>

@@ -106,7 +106,7 @@ export default function Dashboard() {
             onClick={() => navigate(a.to)}
             className={cn(
               'flex flex-col items-start gap-3 rounded-xl border p-4 text-left shadow-card transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25',
-              a.main ? 'col-span-2 border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 lg:col-span-1' : 'bg-card hover:border-primary/40 hover:bg-muted/50'
+              a.main ? 'col-span-2 border-primary bg-primary text-primary-foreground hover:bg-primary/90 lg:col-span-1' : 'bg-card hover:border-primary/40 hover:bg-muted/50'
             )}
           >
             <span className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-lg', a.main ? 'bg-white/15' : 'bg-muted text-foreground/80')}>
