@@ -7,10 +7,12 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useShowroom } from '@/contexts/useShowroom';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
 import { AttachmentsPanel } from '@/components/showroom/AttachmentsPanel';
 import { Field, NumberInput } from '@/components/showroom/common';
 import { cn } from '@/lib/utils';
 import type { ScooterModel, WarrantyTerm } from '@/types/showroom';
+import { fromUnitValue, toUnitValue, warrantyUnitOf } from '@/lib/showroom/warrantyTerms';
 
 const WARRANTY_PARTS = ['Motor', 'Battery', 'Controller', 'Frame', 'Charger'];
 
@@ -56,6 +58,9 @@ export function ModelFormDialog({
   onSaved?: (m: ScooterModel) => void;
 }) {
   const { saveModel, settings } = useShowroom();
+  // Periods are kept in months; the boxes show months or years, as chosen in Settings.
+  const wUnit = warrantyUnitOf(settings);
+  const withWarnings = useWithWarnings();
   const [form, setForm] = useState<Partial<ScooterModel>>(emptyModel);
   const [saved, setSaved] = useState<ScooterModel | null>(null);
   const [newColour, setNewColour] = useState('');
@@ -82,7 +87,7 @@ export function ModelFormDialog({
   const submit = async () => {
     setBusy(true);
     try {
-      const m = await saveModel({
+      const input: Partial<ScooterModel> = {
         ...form,
         motorPowerW: optNum(Number(form.motorPowerW)),
         batteryVoltageV: optNum(Number(form.batteryVoltageV)),
@@ -95,7 +100,9 @@ export function ModelFormDialog({
         warranty: warranty
           .filter((w) => w.part.trim())
           .map((w) => ({ part: w.part.trim(), months: Number(w.months) || 0, extraMonths: optNum(Number(w.extraMonths)), km: optNum(Number(w.km)) })),
-      });
+      };
+      const m = await withWarnings((confirmed) => saveModel(input, { confirmed }));
+      if (!m) return;
       toast.success(model ? 'Model updated' : 'Model added');
       onSaved?.(m);
       if (model) onOpenChange(false);
@@ -237,7 +244,7 @@ export function ModelFormDialog({
                 {warranty.length > 0 && (
                   <div className="grid grid-cols-[1fr_80px_90px_100px_32px] gap-2 text-xs text-muted-foreground">
                     <span>Part</span>
-                    <span>Months</span>
+                    <span>{wUnit === 'years' ? 'Years' : 'Months'}</span>
                     <span>+ extra months</span>
                     <span>Km limit</span>
                     <span />
@@ -246,7 +253,7 @@ export function ModelFormDialog({
                 {warranty.map((w, i) => (
                   <div key={i} className="grid grid-cols-[1fr_80px_90px_100px_32px] gap-2">
                     <ListInput id={`warranty-part-${i}`} value={w.part} options={WARRANTY_PARTS} onChange={(v) => setWarranty(i, { part: v })} />
-                    <NumberInput value={w.months} onChange={(n) => setWarranty(i, { months: n })} min={0} />
+                    <NumberInput value={toUnitValue(w.months, wUnit)} onChange={(n) => setWarranty(i, { months: fromUnitValue(n, wUnit) })} min={0} />
                     <NumberInput value={w.extraMonths || ''} onChange={(n) => setWarranty(i, { extraMonths: n })} min={0} placeholder="0" />
                     <NumberInput value={w.km || ''} onChange={(n) => setWarranty(i, { km: n })} min={0} placeholder="none" />
                     <Button type="button" variant="ghost" size="icon" onClick={() => set({ warranty: warranty.filter((_, idx) => idx !== i) })}>

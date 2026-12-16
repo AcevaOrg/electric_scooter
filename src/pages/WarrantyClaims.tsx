@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ArrowRight, CheckCircle2, Pencil, Plus, Printer, ShieldCheck, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Inbox, PackageCheck, Pencil, Plus, Printer, Search, ShieldCheck, Trash2, Truck } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { ClaimStatusBadge, EmptyState, Field, Page, PageHeader, StatTile } from '@/components/showroom/common';
+import { Avatar, ClaimStatusBadge, EmptyState, Field, Page, PageHeader, Pill, StatTile } from '@/components/showroom/common';
 import { ConfirmDialog } from '@/components/showroom/settings/ConfirmDialog';
 import { usePrintCtx } from '@/components/showroom/printing';
 import { useAuth } from '@/contexts/useAuth';
@@ -112,10 +112,10 @@ export default function WarrantyClaims() {
         }
       />
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Received" value={counts.received} tone={counts.received ? 'warn' : undefined} />
-        <StatTile label="With supplier" value={counts.with_supplier} />
-        <StatTile label="Ready to hand back" value={counts.resolved + counts.rejected} tone={counts.resolved + counts.rejected ? 'warn' : undefined} />
-        <StatTile label="Closed" value={counts.closed} />
+        <StatTile label="Received" icon={<Inbox />} value={counts.received} tone={counts.received ? 'warn' : undefined} />
+        <StatTile label="With supplier" icon={<Truck />} value={counts.with_supplier} />
+        <StatTile label="Ready to hand back" icon={<PackageCheck />} value={counts.resolved + counts.rejected} tone={counts.resolved + counts.rejected ? 'warn' : undefined} />
+        <StatTile label="Closed" icon={<CheckCircle2 />} value={counts.closed} />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -123,8 +123,10 @@ export default function WarrantyClaims() {
           <ToggleGroupItem value="open">Open</ToggleGroupItem>
           <ToggleGroupItem value="all">All</ToggleGroupItem>
         </ToggleGroup>
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Claim, customer, chassis, motor or part" className="max-w-sm" />
-        <span className="ml-auto text-sm text-muted-foreground">{shown.length} shown</span>
+        <div className="relative w-full max-w-sm">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Claim, customer, chassis, motor or part" className="pl-9" />
+        </div>
       </div>
 
       {shown.length === 0 ? (
@@ -133,7 +135,7 @@ export default function WarrantyClaims() {
           title={view === 'open' ? 'No open warranty claims' : 'No warranty claims yet'}
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -153,19 +155,24 @@ export default function WarrantyClaims() {
                 const next = CLAIM_NEXT[c.status];
                 return (
                   <TableRow key={c.id}>
-                    <TableCell>
+                    <TableCell className="whitespace-nowrap">
                       <div className="font-mono text-xs font-medium">{c.number}</div>
-                      <div className="text-xs text-muted-foreground">{fmtDate(c.date)}</div>
+                      <div className="text-[13px] text-muted-foreground">{fmtDate(c.date)}</div>
                     </TableCell>
                     <TableCell>
-                      {customer ? (
-                        <Link to={`/customers/${customer.id}`} className="font-medium hover:underline">
-                          {customer.name}
-                        </Link>
-                      ) : (
-                        '-'
-                      )}
-                      <div className="text-xs text-muted-foreground">{customer?.phone}</div>
+                      <div className="flex items-center gap-3">
+                        <Avatar name={customer?.name || '-'} />
+                        <div className="min-w-0">
+                          {customer ? (
+                            <Link to={`/customers/${customer.id}`} className="font-semibold hover:text-primary">
+                              {customer.name}
+                            </Link>
+                          ) : (
+                            '-'
+                          )}
+                          <div className="whitespace-nowrap text-[13px] text-muted-foreground">{customer?.phone}</div>
+                        </div>
+                      </div>
                     </TableCell>
                     <TableCell className="text-xs">
                       {c.partId ? (
@@ -198,12 +205,10 @@ export default function WarrantyClaims() {
                     </TableCell>
                     <TableCell className="text-xs">
                       {c.inWarranty ? (
-                        <span className="inline-flex items-center gap-1 text-success">
-                          <CheckCircle2 className="h-3.5 w-3.5" /> In warranty
-                        </span>
+                        <Pill tone="good">In warranty</Pill>
                       ) : (
-                        <span className={cn('inline-flex items-center gap-1', c.accepted ? 'text-warning' : 'text-destructive')} title={c.coverageNote}>
-                          <AlertTriangle className="h-3.5 w-3.5" /> {c.accepted ? 'Goodwill' : 'Not covered'}
+                        <span title={c.coverageNote}>
+                          <Pill tone={c.accepted ? 'warn' : 'bad'}>{c.accepted ? 'Goodwill' : 'Not covered'}</Pill>
                         </span>
                       )}
                     </TableCell>
@@ -211,10 +216,12 @@ export default function WarrantyClaims() {
                       <ClaimStatusBadge status={c.status} />
                       {c.resolution && <div className="mt-0.5 text-xs capitalize text-muted-foreground">{c.resolution}</div>}
                     </TableCell>
-                    <TableCell className={cn('text-right tabular-nums', c.status !== 'closed' && age > 30 && 'text-destructive')}>{age}</TableCell>
+                    <TableCell className="text-right">
+                      <Pill tone={c.status !== 'closed' && age > 30 ? 'bad' : 'muted'}>{age} days</Pill>
+                    </TableCell>
                     <TableCell className="whitespace-nowrap text-right">
                       {next && can.warrantyClaims && (
-                        <Button size="sm" variant="outline" className="mr-1" disabled={busyId === c.id} onClick={() => void advance(c)}>
+                        <Button size="sm" className="mr-1 bg-primary/10 text-primary shadow-none hover:bg-primary hover:text-primary-foreground" disabled={busyId === c.id} onClick={() => void advance(c)}>
                           {next.label} <ArrowRight className="ml-1 h-3.5 w-3.5" />
                         </Button>
                       )}

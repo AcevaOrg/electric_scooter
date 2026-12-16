@@ -1,11 +1,11 @@
 import { useRef, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { tintFor } from '@/components/showroom/nameTint';
 import type { InstallmentState } from '@/lib/showroom/derive';
 import { SALE_STATUS_LABEL, UNIT_STATUS_LABEL } from '@/lib/showroom/derive';
 import type { RegistrationStatus, SaleStatus, UnitStatus, WarrantyClaimStatus } from '@/types/showroom';
@@ -18,7 +18,7 @@ export function PageHeader({ title, subtitle, actions, icon }: { title: string; 
     <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
       <div className="flex min-w-0 items-center gap-3.5">
         {icon && (
-          <div className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl border bg-card text-primary shadow-card sm:flex [&_svg]:h-5 [&_svg]:w-5">
+          <div className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary sm:flex [&_svg]:h-5 [&_svg]:w-5">
             {icon}
           </div>
         )}
@@ -58,6 +58,10 @@ const TILE_TONE = {
   none: { value: 'text-foreground', icon: 'bg-muted text-muted-foreground' },
 };
 
+/**
+ * The one number tile used on every screen: label and icon on top, the figure, a short hint.
+ * A tile that opens something is a real button.  is the compact version for detail pages.
+ */
 export function StatTile({
   label,
   value,
@@ -65,6 +69,8 @@ export function StatTile({
   icon,
   tone,
   onClick,
+  size = 'md',
+  className,
 }: {
   label: string;
   value: ReactNode;
@@ -72,26 +78,86 @@ export function StatTile({
   icon?: ReactNode;
   tone?: 'good' | 'bad' | 'warn' | 'primary';
   onClick?: () => void;
+  size?: 'md' | 'sm';
+  className?: string;
 }) {
   const t = TILE_TONE[tone || 'none'];
-  return (
-    <Card
-      className={cn('group relative overflow-hidden', onClick && 'cursor-pointer transition-[box-shadow,border-color] hover:border-primary/30 hover:shadow-raised')}
+  const sm = size === 'sm';
+  const body = (
+    <>
+      <span className="flex items-start justify-between gap-3">
+        <span className="min-w-0 text-[13.5px] font-medium leading-snug text-muted-foreground sm:text-[14px]">{label}</span>
+        {icon && (
+          <span
+            className={cn(
+              'flex shrink-0 items-center justify-center rounded-lg [&_svg]:h-[18px] [&_svg]:w-[18px]',
+              sm ? 'h-8 w-8' : 'hidden h-9 w-9 sm:flex',
+              tone ? t.icon : 'bg-primary/10 text-primary'
+            )}
+          >
+            {icon}
+          </span>
+        )}
+      </span>
+      <span className={cn('block truncate font-bold leading-none tracking-tight', sm ? 'mt-1.5 text-[21px]' : 'mt-1.5 text-[22px] sm:text-[28px]', t.value)}>{value}</span>
+      {hint && <span className="mt-2 block text-[12.5px] leading-snug text-muted-foreground sm:text-[13px]">{hint}</span>}
+    </>
+  );
+  const cls = cn('flex w-full min-w-0 flex-col justify-start rounded-xl border bg-card text-left text-card-foreground shadow-card', sm ? 'p-4' : 'p-4 sm:p-5', className);
+  return onClick ? (
+    <button
+      type="button"
       onClick={onClick}
+      className={cn(cls, 'transition-[box-shadow,border-color] hover:border-primary/35 hover:shadow-raised focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25')}
     >
-      <CardContent className="p-5">
-        <div className="flex items-start justify-between gap-3">
-          <p className="text-[14px] font-medium text-muted-foreground">{label}</p>
-          {icon && (
-            <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg [&_svg]:h-4 [&_svg]:w-4', tone ? t.icon : 'bg-primary/10 text-primary')}>
-              {icon}
-            </span>
-          )}
-        </div>
-        <p className={cn('mt-2 text-[28px] font-bold leading-none tracking-tight tabular-nums', t.value)}>{value}</p>
-        {hint && <div className="mt-2 text-[13px] text-muted-foreground">{hint}</div>}
-      </CardContent>
-    </Card>
+      {body}
+    </button>
+  ) : (
+    <div className={cls}>{body}</div>
+  );
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
+}
+
+/** Round initials badge for a customer or supplier. */
+export function Avatar({ name, className }: { name: string; className?: string }) {
+  return (
+    <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold', tintFor(name), className)} aria-hidden>
+      {initials(name)}
+    </span>
+  );
+}
+
+const CHIP_TONE = {
+  primary: 'bg-primary/10 text-primary',
+  good: 'bg-success/10 text-success',
+  bad: 'bg-destructive/10 text-destructive',
+  warn: 'bg-warning/10 text-warning',
+  muted: 'bg-muted text-muted-foreground',
+};
+
+/** Rounded square with a tinted icon, used beside list rows and in titles. */
+export function IconChip({ children, tone = 'primary', className }: { children: ReactNode; tone?: keyof typeof CHIP_TONE; className?: string }) {
+  return <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg [&_svg]:h-[18px] [&_svg]:w-[18px]', CHIP_TONE[tone], className)}>{children}</span>;
+}
+
+const PILL_TONE = {
+  good: 'bg-success/10 text-success',
+  bad: 'bg-destructive/10 text-destructive',
+  warn: 'bg-warning/10 text-warning',
+  primary: 'bg-primary/10 text-primary',
+  muted: 'bg-muted text-muted-foreground',
+};
+
+/** Soft rounded tag with a dot, for a state such as Posted, 81 days or Create. */
+export function Pill({ tone = 'muted', children, className }: { tone?: keyof typeof PILL_TONE; children: ReactNode; className?: string }) {
+  return (
+    <StatusPill tone={PILL_TONE[tone]} className={className}>
+      {children}
+    </StatusPill>
   );
 }
 
@@ -276,9 +342,9 @@ export function NumberInput({
 
 export function EmptyState({ icon, title, text, action }: { icon?: ReactNode; title: string; text?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed bg-card/50 px-6 py-14 text-center">
+    <div className="flex flex-col items-center justify-center rounded-xl border bg-card px-6 py-14 text-center shadow-card">
       {icon && (
-        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-muted text-muted-foreground [&_svg]:h-6 [&_svg]:w-6">{icon}</div>
+        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-primary [&_svg]:h-7 [&_svg]:w-7">{icon}</div>
       )}
       <p className="text-base font-semibold">{title}</p>
       {text && <p className="mt-1 max-w-md text-sm text-muted-foreground">{text}</p>}

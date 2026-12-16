@@ -13,7 +13,8 @@ const NO_IDS: string[] = [];
 
 /**
  * Scan (QR sticker or barcode scanner types the chassis number + Enter) or type a chassis/motor
- * number. Exact match on Enter picks the scooter; typing shows matching scooters to click.
+ * number. Typing a whole number picks the scooter at once (Enter also works); typing part of one
+ * shows matching scooters to click.
  * With `browse`, clicking the empty box lists every scooter that can be picked, so staff can
  * choose from the list without typing anything.
  */
@@ -82,6 +83,26 @@ export const UnitScanInput = memo(function UnitScanInput({
     setQ('');
   };
 
+  /**
+   * Typing the whole chassis (or motor) number picks the scooter straight away, so its details fill
+   * in without Enter or a click. Only when no other scooter's number starts with what was typed,
+   * so a number that is the start of a longer one still waits for the rest.
+   */
+  const typed = (text: string) => {
+    setQ(text);
+    const t = normSerial(text);
+    if (t.length < 4) return;
+    const u = derived.unitByNumber.get(t);
+    if (!u || !allowed(u)) return;
+    const longer = data.units.some((o) => {
+      if (o.id === u.id || o.isDeleted || !allowed(o)) return false;
+      const c = o.chassisNo.toUpperCase();
+      const m = o.motorNo.toUpperCase();
+      return (c.startsWith(t) && c !== t) || (m.startsWith(t) && m !== t);
+    });
+    if (!longer) pick(u);
+  };
+
   const onEnter = () => {
     const t = normSerial(q);
     if (!t) return;
@@ -107,7 +128,7 @@ export const UnitScanInput = memo(function UnitScanInput({
         autoFocus={autoFocus}
         placeholder={placeholder}
         className="pl-9 font-mono uppercase placeholder:font-sans placeholder:normal-case"
-        onChange={(e) => setQ(e.target.value)}
+        onChange={(e) => typed(e.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => setTimeout(() => setFocused(false), 150)}
         onKeyDown={(e) => {

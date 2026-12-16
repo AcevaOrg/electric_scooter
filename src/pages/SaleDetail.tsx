@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Ban, Bike, MessageCircle, MessageSquare, MoreHorizontal, PackageCheck, ReceiptText, RotateCcw, Undo2, Wallet } from 'lucide-react';
+import { ArrowLeft, Ban, Bike, CalendarClock, HandCoins, MessageCircle, MessageSquare, MoreHorizontal, PackageCheck, ReceiptText, RotateCcw, Undo2, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,6 +17,7 @@ import {
   REGISTRATION_LABEL,
   RegistrationBadge,
   SaleStatusBadge,
+  StatTile,
 } from '@/components/showroom/common';
 import { AttachmentsPanel } from '@/components/showroom/AttachmentsPanel';
 import { ReceivePaymentDialog, ReversePaymentDialog } from '@/components/showroom/PaymentDialogs';
@@ -26,9 +27,10 @@ import { ScooterCard } from '@/components/showroom/sales/ScooterCard';
 import { modelSpecs } from '@/components/showroom/sales/scooterSpecs';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
-import { PAYMENT_METHOD_LABEL, PAYMENT_MODE_LABEL, SALE_STATUS_LABEL, revenueDate } from '@/lib/showroom/derive';
+import { PAYMENT_METHOD_LABEL, PAYMENT_MODE_LABEL, SALE_STATUS_LABEL, customerPosition, positionText, revenueDate } from '@/lib/showroom/derive';
 import { fmtDate, fmtDateTime, round2, rs } from '@/lib/showroom/format';
 import { fillTemplate, openWhatsApp } from '@/lib/showroom/messaging';
+import { REGISTRATION_RULE, registrationGaps } from '@/lib/showroom/validation';
 import { cn } from '@/lib/utils';
 import { RecordActivity } from '@/components/showroom/RecordActivity';
 import type { Payment, PaymentKind, Registration, RegistrationStatus } from '@/types/showroom';
@@ -202,10 +204,12 @@ export default function SaleDetail() {
       />
 
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <MiniStat label="Total" value={rs((fin?.total || 0) + (fin?.lateFees || 0))} hint={fin?.lateFees ? `incl. late fees ${rs(fin.lateFees)}` : undefined} />
-        <MiniStat label="Paid" value={rs(fin?.paid || 0)} tone="good" />
-        <MiniStat label="Still to pay" value={rs(fin?.balance || 0)} tone={(fin?.balance || 0) > 0 ? 'bad' : undefined} />
-        <MiniStat
+        <StatTile size="sm" label="Total" icon={<ReceiptText />} value={rs((fin?.total || 0) + (fin?.lateFees || 0))} hint={fin?.lateFees ? `incl. late fees ${rs(fin.lateFees)}` : undefined} />
+        <StatTile size="sm" label="Paid" icon={<Wallet />} value={rs(fin?.paid || 0)} tone="good" />
+        <StatTile size="sm" label="Still to pay" icon={<HandCoins />} value={rs(fin?.balance || 0)} tone={(fin?.balance || 0) > 0 ? 'bad' : undefined} />
+        <StatTile
+          size="sm"
+          icon={<CalendarClock />}
           label={nextInst ? `Next: installment ${nextInst.seq}` : sale.promisedDate ? 'Promised date' : 'Status'}
           value={nextInst ? rs(derived.instFin.get(nextInst.id)?.remaining || 0) : sale.promisedDate ? fmtDate(sale.promisedDate) : status === 'paid' ? 'Paid in full' : SALE_STATUS_LABEL[status]}
           hint={nextInst ? `due ${fmtDate(nextInst.dueDate)}` : undefined}
@@ -244,11 +248,7 @@ export default function SaleDetail() {
                     {customer.cnic && <div className="font-mono text-xs">{customer.cnic}</div>}
                     {customer.address && <div className="text-xs text-muted-foreground">{customer.address}</div>}
                     <div className="pt-1 text-xs">
-                      Account balance:{' '}
-                      {(() => {
-                        const b = derived.customerBalance.get(customer.id) || 0;
-                        return <b className={cn(b > 0 ? 'text-destructive' : b < 0 ? 'text-success' : '')}>{b < 0 ? `credit ${rs(-b)}` : rs(b)}</b>;
-                      })()}
+                      Customer in all: <b>{positionText(customerPosition(derived, customer.id))}</b>
                     </div>
                   </>
                 ) : (
@@ -577,18 +577,6 @@ export default function SaleDetail() {
   );
 }
 
-function MiniStat({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: 'good' | 'bad' }) {
-  return (
-    <Card>
-      <CardContent className="p-3">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-        <p className={cn('mt-0.5 text-lg font-bold tabular-nums', tone === 'good' && 'text-success', tone === 'bad' && 'text-destructive')}>{value}</p>
-        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-      </CardContent>
-    </Card>
-  );
-}
-
 function SumRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className={cn('flex justify-between gap-3', strong && 'border-t pt-1 font-semibold')}>
@@ -610,7 +598,9 @@ function Info({ label, value }: { label: string; value: string }) {
 const REG_STATUSES: RegistrationStatus[] = ['pending', 'applied', 'received', 'handed'];
 
 function RegistrationCard({ registration }: { registration: Registration }) {
-  const { updateRegistration } = useShowroom();
+  const { updateRegistration, derived } = useShowroom();
+  const gaps = registrationGaps(registration, derived);
+  const needsNumbers = (s: RegistrationStatus) => s === 'received' || s === 'handed';
   const [status, setStatus] = useState<RegistrationStatus>(registration.status);
   const [regNo, setRegNo] = useState(registration.registrationNo || '');
   const [plateNo, setPlateNo] = useState(registration.plateNo || '');
@@ -645,7 +635,12 @@ function RegistrationCard({ registration }: { registration: Registration }) {
           {registration.receivedDate && <span>Received {fmtDate(registration.receivedDate)}</span>}
           {registration.handedDate && <span>Handed {fmtDate(registration.handedDate)}</span>}
         </div>
-        <Field label="Status">
+        {gaps.length > 0 && (
+          <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs font-medium text-destructive">
+            Marked {REGISTRATION_LABEL[registration.status]} but has {gaps.join(', ')}. Set it back to Pending, or add what is missing.
+          </p>
+        )}
+        <Field label="Status" hint={REGISTRATION_RULE}>
           <Select value={status} onValueChange={(v) => setStatus(v as RegistrationStatus)}>
             <SelectTrigger>
               <SelectValue />
@@ -660,11 +655,11 @@ function RegistrationCard({ registration }: { registration: Registration }) {
           </Select>
         </Field>
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Registration no.">
+          <Field label="Registration no." required={needsNumbers(status)}>
             <Input value={regNo} onChange={(e) => setRegNo(e.target.value)} />
           </Field>
-          <Field label="Plate no.">
-            <Input value={plateNo} onChange={(e) => setPlateNo(e.target.value)} />
+          <Field label="Plate no." required={needsNumbers(status)}>
+            <Input value={plateNo} onChange={(e) => setPlateNo(e.target.value.toUpperCase())} />
           </Field>
         </div>
         {dirty && (

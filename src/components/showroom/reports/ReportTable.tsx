@@ -9,39 +9,9 @@ import { cn } from '@/lib/utils';
 import { downloadXlsx, type Cell } from '@/lib/showroom/excel';
 import { formatCell, isNumericFormat, printReport, type ReportColumn } from '@/lib/reportExport';
 import { useShowMore } from '@/components/showroom/showMore';
+import { StatTile } from '@/components/showroom/common';
 
-/** One-tap choice buttons (period, view): every option is visible, the chosen one is filled. */
-export function Chips<T extends string>({
-  value,
-  onChange,
-  options,
-  label,
-}: {
-  value: T;
-  /** The choice type comes from `value`, so a state setter fits here. */
-  onChange: (value: NoInfer<T>) => void;
-  options: { value: NoInfer<T>; label: string }[];
-  label?: string;
-}) {
-  return (
-    <div className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          aria-pressed={o.value === value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'h-9 rounded-full border px-3.5 text-[14px] font-medium transition-colors',
-            o.value === value ? 'border-primary bg-primary text-primary-foreground' : 'bg-card text-foreground hover:bg-muted'
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
+export { Chips } from '@/components/showroom/Chips';
 
 /** The key figures of a report, in big numbers above the table. */
 export function SummaryNumbers({ items }: { items: [string, string][] }) {
@@ -49,10 +19,7 @@ export function SummaryNumbers({ items }: { items: [string, string][] }) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
       {items.map(([label, value]) => (
-        <div key={label} className="min-w-0 rounded-xl border bg-card px-4 py-3 shadow-card">
-          <div className="truncate text-[13.5px] text-muted-foreground">{label}</div>
-          <div className="mt-0.5 truncate text-[20px] font-bold tabular-nums">{value}</div>
-        </div>
+        <StatTile key={label} size="sm" label={label} value={value} />
       ))}
     </div>
   );
@@ -162,7 +129,7 @@ export function ReportTable<T>({
         </CardHeader>
         <CardContent className="space-y-3">
           {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar}</div>}
-          <div className={cn('overflow-auto rounded-md border', maxHeightClass)}>
+          <div className={cn('overflow-auto rounded-xl border', maxHeightClass)}>
             <Table>
               <TableHeader className="sticky top-0 z-10 bg-muted">
                 <TableRow>

@@ -9,6 +9,8 @@ import { AutoBackup } from './AutoBackup';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
+const COLLAPSED_KEY = 'nav_collapsed';
+
 export function AppLayout({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -19,15 +21,36 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const openMenu = useCallback(() => setMenuOpen(true), []);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
 
+  // Big screens: the menu can be folded to icons. Remembered on this computer.
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(COLLAPSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleCollapsed = useCallback(
+    () =>
+      setCollapsed((c) => {
+        try {
+          localStorage.setItem(COLLAPSED_KEY, c ? '0' : '1');
+        } catch {
+          /* storage blocked: the choice is just not remembered */
+        }
+        return !c;
+      }),
+    []
+  );
+
   if (!user) return <>{children}</>;
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
       {AUTO_BACKUP && <AutoBackup />}
       <IdleLock />
-      <Sidebar open={menuOpen} onClose={closeMenu} />
+      <Sidebar open={menuOpen} onClose={closeMenu} collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar onMenu={openMenu} />
+        <TopBar onMenu={openMenu} collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
         <main className="flex-1 overflow-y-auto overflow-x-hidden">
           <FirstSyncBanner />
           {children}

@@ -7,7 +7,7 @@ export default function NotFound() {
       <div className="text-center">
         <h1 className="text-2xl font-bold">Page not found</h1>
         <Button asChild className="mt-5">
-          <Link to="/dashboard">Go to Home</Link>
+          <Link to="/dashboard">Go to Dashboard</Link>
         </Button>
       </div>
     </div>

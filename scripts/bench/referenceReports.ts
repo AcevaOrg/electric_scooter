@@ -24,6 +24,7 @@ import type {
   ScooterUnit,
   ShowroomData,
   UnitStatus,
+  WarrantyTerm,
 } from '@/types/showroom';
 import { isDelivered, revenueDate, unitStatusOf, type Derived, type LedgerBook, type LedgerEntry, type UnitCost } from './referenceDerive';
 import { addPeriods } from '@/lib/showroom/installments';
@@ -342,8 +343,8 @@ export interface UnitHistory {
   warranty: WarrantyLine[];
 }
 
-export function warrantyLines(model: ScooterModel | undefined, start: string | undefined, today = todayStr()): WarrantyLine[] {
-  return (model?.warranty || []).map((w) => {
+export function warrantyLines(terms: WarrantyTerm[] | undefined, start: string | undefined, today = todayStr()): WarrantyLine[] {
+  return (terms || []).map((w) => {
     const months = (w.months || 0) + (w.extraMonths || 0);
     const end = start && months ? addPeriods(start, months, 'monthly') : undefined;
     return {
@@ -390,7 +391,11 @@ export function unitHistory(data: ShowroomData, d: Derived, unitId: string, toda
     currentSale,
     payments: currentSale ? d.paymentsBySale.get(currentSale.id) || [] : [],
     linkedExpenses: live(data.expenses).filter((e) => e.unitId === unitId),
-    warranty: warrantyLines(model, delivered ? dayOf(currentSale.deliveredAt || currentSale.date) : undefined, today),
+    warranty: warrantyLines(
+      currentSale ? currentSale.lines.find((l) => l.kind === 'unit')?.warranty ?? model?.warranty : model?.warranty,
+      delivered ? dayOf(currentSale.deliveredAt || currentSale.date) : undefined,
+      today
+    ),
   };
 }
 
@@ -598,7 +603,7 @@ export function customerDues(data: ShowroomData, d: Derived, opts: { branch?: st
   const today = opts.today || todayStr();
   const rows: CustomerDueRow[] = [];
   for (const c of live(data.customers)) {
-    const balance = d.customerBalance.get(c.id) || 0;
+    const balance = round2((d.customerBalance.get(c.id) || 0) + (d.bookingAdvance.get(c.id) || 0));
     if (balance <= 0.5) continue;
     if (!branchOk(c.branchId, opts.branch)) continue;
     const sales = live(data.sales).filter(
@@ -1275,7 +1280,7 @@ export function warrantyExpiry(data: ShowroomData, d: Derived, opts: { today?: s
       const u = d.unitById.get(l.unitId);
       if (!u || u.saleId !== s.id) continue;
       const m = d.modelById.get(u.modelId);
-      for (const w of warrantyLines(m, start, today)) {
+      for (const w of warrantyLines(l.warranty ?? m?.warranty, start, today)) {
         if (w.daysLeft === undefined || w.daysLeft < 0 || w.daysLeft > opts.withinDays) continue;
         rows.push({
           key: `${s.id}:${l.id}:${w.part}`,
@@ -1404,7 +1409,10 @@ export function dashboardStats(data: ShowroomData, d: Derived, opts: { branch?: 
     receivables: sum(
       live(data.customers)
         .filter((c) => branchOk(c.branchId, b))
-        .map((c) => Math.max(0, d.customerBalance.get(c.id) || 0))
+        .map((c) => {
+          const v = round2((d.customerBalance.get(c.id) || 0) + (d.bookingAdvance.get(c.id) || 0));
+          return v > 0.5 ? v : 0;
+        })
     ),
     lowStockParts: live(data.parts)
       .filter((p) => p.isActive !== false)

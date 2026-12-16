@@ -266,6 +266,11 @@ export interface SaleLine {
   discount: number;
   /** Cost of the goods at sale time (scooter purchase + extra cost, or part cost x qty). */
   cost: number;
+  /**
+   * kind = unit: the warranty this scooter was sold with (a copy of the model's terms, or what the
+   * admin set for this sale). Missing on sales saved before copies were kept: the model's terms apply.
+   */
+  warranty?: WarrantyTerm[];
 }
 
 export type PaymentMode = 'full' | 'partial' | 'installment' | 'booking';
@@ -583,6 +588,8 @@ export interface InstallmentDefaults {
   lateFeeType: LateFeeType;
   lateFeeValue: number;
   graceDays: number;
+  /** How warranty periods are shown and typed: in months (default) or in years. Stored here so no new database column is needed. */
+  warrantyUnit?: 'months' | 'years';
 }
 
 export interface MessagingSettings {

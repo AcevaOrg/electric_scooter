@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Bike, Boxes, CalendarPlus, Pencil, Plus, QrCode, Search, ShoppingCart, SlidersHorizontal, Trash2, Wrench } from 'lucide-react';
+import { Bike, Boxes, CalendarClock, CalendarPlus, HandCoins, Pencil, Plus, QrCode, Search, ShoppingCart, SlidersHorizontal, Trash2, Wrench } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
-import { ALL_BRANCHES, BranchSelect, EmptyState, Page, PageHeader, StatTile, UnitStatusBadge, inBranch } from '@/components/showroom/common';
+import { ALL_BRANCHES, BranchSelect, EmptyState, IconChip, Page, PageHeader, StatTile, UnitStatusBadge, inBranch } from '@/components/showroom/common';
 import { ModelFormDialog } from '@/components/showroom/stock/ModelFormDialog';
 import { AdjustStockDialog, PartFormDialog } from '@/components/showroom/stock/PartDialogs';
 import { QrStickerDialog } from '@/components/showroom/stock/QrStickerDialog';
@@ -150,9 +150,9 @@ function ScootersTab() {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <StatTile label="Ready to sell" value={inStock.length} hint={`Cost value ${rs(stockValue)}`} tone="primary" onClick={() => setStatus('in_stock')} />
-        <StatTile label="Booked for customers" value={booked} tone="warn" onClick={() => setStatus('booked')} />
-        <StatTile label="Sold, money still due" value={soldDue} tone="bad" onClick={() => setStatus('sold_due')} />
+        <StatTile label="Ready to sell" icon={<Bike />} value={inStock.length} hint={`Cost value ${rs(stockValue)}`} tone="primary" onClick={() => setStatus('in_stock')} />
+        <StatTile label="Booked for customers" icon={<CalendarClock />} value={booked} tone="warn" onClick={() => setStatus('booked')} />
+        <StatTile label="Sold, money still due" icon={<HandCoins />} value={soldDue} tone="bad" onClick={() => setStatus('sold_due')} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -251,7 +251,7 @@ function ScootersTab() {
           }
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -283,16 +283,23 @@ function ScootersTab() {
                       <Checkbox checked={selected.has(u.id)} onCheckedChange={() => toggle(u.id)} aria-label="Select" />
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
-                      <div className="font-semibold">
-                        {m ? `${m.brand} ${m.name}` : '-'}
-                        {u.condition === 'used' && (
-                          <Badge variant="outline" className="ml-2 border-warning/40 text-warning">
-                            Used
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="text-sm text-muted-foreground">
-                        {u.color} · {u.year}
+                      <div className="flex items-center gap-3">
+                        <IconChip>
+                          <Bike />
+                        </IconChip>
+                        <div className="min-w-0">
+                          <div className="font-semibold">
+                            {m ? `${m.brand} ${m.name}` : '-'}
+                            {u.condition === 'used' && (
+                              <Badge variant="outline" className="ml-2 border-warning/40 text-warning">
+                                Used
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="text-[13px] text-muted-foreground">
+                            {u.color} · {u.year}
+                          </div>
+                        </div>
                       </div>
                     </TableCell>
                     <TableCell className="whitespace-nowrap font-mono text-[13px]">
@@ -334,9 +341,6 @@ function ScootersTab() {
           {more}
         </div>
       )}
-      <p className="text-sm text-muted-foreground">
-        {rows.length} scooter{rows.length === 1 ? '' : 's'} shown
-      </p>
 
       <UnitEditDialog unit={editing} onOpenChange={(o) => !o && setEditing(null)} />
       <QrStickerDialog units={stickers || []} open={!!stickers} onOpenChange={(o) => !o && setStickers(null)} />
@@ -609,7 +613,7 @@ function PartsTab() {
       {rows.length === 0 ? (
         <EmptyState icon={<Wrench className="h-10 w-10" />} title={parts.length ? 'No parts match' : 'No parts yet'} />
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
           <Table>
             <TableHeader>
               <TableRow>

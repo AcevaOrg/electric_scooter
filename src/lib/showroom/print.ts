@@ -18,11 +18,13 @@ import type {
   ShowroomData,
   ShowroomSettings,
   WarrantyClaim,
+  WarrantyTerm,
 } from '@/types/showroom';
 import { CLAIM_STATUS_LABEL } from './warranty';
+import { periodText, saleWarrantyTerms, termEnd, termMonths, warrantyUnitOf } from './warrantyTerms';
 import { ledgerOf, revenueDate, type Derived } from './derive';
 import { addPeriods } from './installments';
-import { amountInWords, dayOf, fmtDate, fmtDateTime, num, rs } from './format';
+import { amountInWords, dayOf, fmtDate, fmtDateTime, num, round2, rs } from './format';
 import { label as L, methodLabel, modeLabel, type LabelKey } from './printLabels';
 import { ACEVA_LOGO } from './acevaLogo';
 import urdu400 from '@fontsource/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-400-normal.woff2?url';
@@ -377,6 +379,31 @@ function salePayments(ctx: PrintCtx, saleId: string): Payment[] {
 // Documents
 // ------------------------------------------------------------------
 
+/** "2 years", "18 months" or "12 + 3 months" in the print language, following the admin's unit. */
+function warrantyPeriod(ctx: PrintCtx, w: WarrantyTerm): string {
+  const lang = langOf(ctx);
+  return periodText(w, warrantyUnitOf(ctx.settings), { month: L('month', lang), months: L('months', lang), year: L('oneYear', lang), years: L('years', lang) });
+}
+
+/** The scooter's warranty on the invoice: each part, how long, and until when (from delivery). */
+function warrantySection(ctx: PrintCtx, sale: Sale, modelId: string | undefined): string {
+  const lang = langOf(ctx);
+  const terms = saleWarrantyTerms(sale, ctx.derived.modelById, modelId).filter((w) => termMonths(w) > 0);
+  if (!terms.length) return '';
+  const delivered = sale.status !== 'booked' && sale.status !== 'cancelled';
+  const start = delivered ? dayOf(sale.deliveredAt || sale.date) : '';
+  const rows = terms
+    .map((w) => {
+      const end = start ? termEnd(start, w) : '';
+      return `<tr><td class="bold">${esc(w.part)}</td><td>${esc(warrantyPeriod(ctx, w))}</td><td>${w.km ? ltr(`${num(w.km)} km`) : '-'}</td><td>${end ? ltr(fmtDate(end)) : '-'}</td></tr>`;
+    })
+    .join('');
+  return `<div class="section"><h3>${esc(L('warranty', lang))}</h3>
+    <table class="lines"><thead><tr><th>${esc(L('part', lang))}</th><th>${esc(L('warranty', lang))}</th><th>${esc(L('kmLimit', lang))}</th><th>${esc(L('endDate', lang))}</th></tr></thead><tbody>${rows}</tbody></table>
+    ${delivered ? '' : `<div class="muted">${esc(L('warrantyStartsOnDelivery', lang))}</div>`}
+  </div>`;
+}
+
 export function saleInvoiceHtml(ctx: PrintCtx, sale: Sale): string {
   const lang = langOf(ctx);
   const d = ctx.derived;
@@ -464,6 +491,7 @@ export function saleInvoiceHtml(ctx: PrintCtx, sale: Sale): string {
       [L('color', lang), esc(tradeIn.color)],
       [L('amount', lang), money(tradeIn.agreedValue)],
     ], 'cols2')}</div>` : ''}
+    ${unitLine ? warrantySection(ctx, sale, unit?.modelId || unitLine.modelId || sale.bookingModelId) : ''}
     ${isBooking ? `<div class="note">${esc(L('bookingNote', lang))}</div>` : ''}
     ${closing(ctx, { terms: true })}
   </div>`;
@@ -474,17 +502,67 @@ function modelLabel(ctx: PrintCtx, modelId: string | undefined) {
   return m ? `${m.brand} ${m.name}` : '-';
 }
 
-/** Customer balance right after a receipt (from the ledger, in order). */
+/** When each of a customer's receipts was reversed (receipt id -> reversal date). */
+function reversalDates(d: Derived, customerId: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const r of d.paymentsByParty.get(customerId) || []) {
+    if (!r.reversalOfId) continue;
+    const was = out.get(r.reversalOfId);
+    if (!was || r.date < was) out.set(r.reversalOfId, r.date);
+  }
+  return out;
+}
+
+/** Money put on a sale or booking by receipts up to `at` (receipts reversed by then do not count). */
+function allocatedBy(d: Derived, saleId: string, at: string, reversed: Map<string, string>): number {
+  let total = 0;
+  for (const r of d.paymentsBySale.get(saleId) || []) {
+    if (r.reversalOfId || r.date > at) continue;
+    const rev = reversed.get(r.id);
+    if (rev && rev <= at) continue;
+    for (const a of r.allocations || []) if (a.saleId === saleId) total += a.amount;
+  }
+  return round2(total);
+}
+
+/**
+ * What the customer owed (positive) or had as free credit (negative) right after a receipt. The
+ * ledger counts a booking advance as money paid; it is held for the booking, so the advance on
+ * bookings that were still open at that moment is added back (it is not credit).
+ */
 function balanceAfter(ctx: PrintCtx, p: Payment): number | undefined {
   if (p.partyType !== 'customer') return undefined;
-  const entries = ledgerOf(ctx.derived, 'customer', p.partyId);
+  const d = ctx.derived;
+  const entries = ledgerOf(d, 'customer', p.partyId);
   let bal = 0;
   let found: number | undefined;
   for (const e of entries) {
     bal += e.debit - e.credit;
     if (e.sourceId === p.id) found = bal;
   }
-  return found ?? bal;
+  if (found === undefined) return round2(bal + (d.bookingAdvance.get(p.partyId) || 0));
+  const reversed = reversalDates(d, p.partyId);
+  let advance = 0;
+  for (const s of d.salesByCustomer.get(p.partyId) || []) {
+    const wasBooking = s.status === 'booked' || !!s.deliveredAt || !!s.cancelInfo;
+    if (!wasBooking || s.date > p.date) continue;
+    if ((s.deliveredAt && s.deliveredAt <= p.date) || (s.cancelInfo && s.cancelInfo.date <= p.date)) continue;
+    advance += allocatedBy(d, s.id, p.date, reversed);
+  }
+  return round2(found + advance);
+}
+
+/** The one sale or booking a receipt was for, and what was still to pay on it right after. */
+function saleLeftAfter(ctx: PrintCtx, p: Payment): { number: string; left: number } | undefined {
+  if (p.partyType !== 'customer' || p.direction !== 'in' || p.reversalOfId) return undefined;
+  const ids = new Set([p.saleId, ...(p.allocations || []).map((a) => a.saleId)].filter((x): x is string => !!x));
+  if (ids.size !== 1) return undefined;
+  const d = ctx.derived;
+  const sale = d.saleById.get([...ids][0]);
+  if (!sale || sale.status === 'returned' || sale.status === 'cancelled') return undefined;
+  const fin = d.saleFin.get(sale.id);
+  const left = round2((fin?.total ?? sale.total) + (fin?.lateFees || 0) - allocatedBy(d, sale.id, p.date, reversalDates(d, p.partyId)));
+  return { number: sale.number, left: Math.max(0, left) };
 }
 
 export function receiptHtml(ctx: PrintCtx, p: Payment): string {
@@ -514,6 +592,7 @@ export function receiptHtml(ctx: PrintCtx, p: Payment): string {
     })
     .join('');
   const bal = balanceAfter(ctx, p);
+  const onSale = saleLeftAfter(ctx, p);
   const cnic = (party as { cnic?: string } | undefined)?.cnic;
 
   return `<div class="doc">
@@ -538,7 +617,8 @@ export function receiptHtml(ctx: PrintCtx, p: Payment): string {
     </div>
     <div class="section"><h3>${esc(L('method', lang))}</h3><table class="lines"><thead><tr><th>${esc(L('method', lang))}</th><th>${esc(L('details', lang))}</th><th class="num">${esc(L('amount', lang))}</th></tr></thead><tbody>${methods}</tbody></table></div>
     ${applied ? `<div class="section"><h3>${esc(L('appliedTo', lang))}</h3><table class="lines"><thead><tr><th>${esc(L('invoiceNo', lang))}</th><th>${esc(L('details', lang))}</th><th class="num">${esc(L('amount', lang))}</th></tr></thead><tbody>${applied}</tbody></table></div>` : ''}
-    ${bal !== undefined ? `<div class="after"><span>${esc(bal < 0 ? L('creditAfter', lang) : L('balanceAfter', lang))}</span><b>${money(Math.abs(bal))}</b></div>` : ''}
+    ${onSale ? `<div class="after"><span>${esc(L('stillToPayOn', lang))} ${ltr(onSale.number)}</span><b>${money(onSale.left)}</b></div>` : ''}
+    ${bal !== undefined ? `<div class="after"><span>${esc(bal < -0.5 ? L('creditAfter', lang) : L('balanceAfter', lang))}</span><b>${money(bal < -0.5 ? -bal : Math.max(0, bal))}</b></div>` : ''}
     ${p.note ? `<div class="note">${esc(p.note)}</div>` : ''}
     ${closing(ctx, { sign: isOut ? ['receiverSignature', 'paidBy'] : ['customerSignature', 'receivedBy'], signedBy: p.userName })}
   </div>`;
@@ -568,13 +648,11 @@ export function deliveryNoteHtml(ctx: PrintCtx, sale: Sale): string {
 export function warrantyCardHtml(ctx: PrintCtx, sale: Sale): string {
   const lang = langOf(ctx);
   const unit = saleUnit(ctx, sale);
-  const model = ctx.derived.modelById.get(unit?.modelId || '');
   const start = dayOf(sale.deliveredAt || sale.date);
-  const rows = (model?.warranty || [])
+  const rows = saleWarrantyTerms(sale, ctx.derived.modelById, unit?.modelId)
     .map((w) => {
-      const months = (w.months || 0) + (w.extraMonths || 0);
-      const end = months ? addPeriods(start, months, 'monthly') : '';
-      const period = `${ltr(w.months)}${w.extraMonths ? ` + ${ltr(w.extraMonths)}` : ''} ${esc(L('months', lang))}`;
+      const end = termEnd(start, w);
+      const period = esc(warrantyPeriod(ctx, w));
       return `<tr><td class="bold">${esc(w.part)}</td><td>${period}</td><td>${w.km ? ltr(`${num(w.km)} km`) : '-'}</td><td>${ltr(fmtDate(start))}</td><td>${end ? ltr(fmtDate(end)) : '-'}</td></tr>`;
     })
     .join('');

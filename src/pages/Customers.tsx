@@ -5,12 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { EmptyState, Page, PageHeader, StatTile } from '@/components/showroom/common';
+import { Avatar, EmptyState, Page, PageHeader, StatTile } from '@/components/showroom/common';
 import { CustomerFormDialog } from '@/components/showroom/CustomerPicker';
 import { useShowroom } from '@/contexts/useShowroom';
 import { WALK_IN_CUSTOMER_ID } from '@/data/defaults';
-import { isDelivered } from '@/lib/showroom/derive';
-import { cmpName, fmtDate, rs } from '@/lib/showroom/format';
+import { bookingDueByCustomer, isDelivered } from '@/lib/showroom/derive';
+import { cmpName, fmtDate, round2, rs } from '@/lib/showroom/format';
 import { cn } from '@/lib/utils';
 import { useShowMore } from '@/components/showroom/showMore';
 
@@ -42,6 +42,8 @@ export default function Customers() {
       const prev = lastPay.get(p.partyId);
       if (!prev || p.date > prev) lastPay.set(p.partyId, p.date);
     }
+    // A booking's advance is held for it (not credit), and the rest of its price is still to pay.
+    const bookingDue = bookingDueByCustomer(derived);
     // Only installments still to be paid can be overdue.
     const overdue = new Set<string>();
     for (const i of derived.openInstallments.values()) {
@@ -49,13 +51,18 @@ export default function Customers() {
     }
     return data.customers
       .filter((c) => !c.isDeleted)
-      .map((c) => ({
-        c,
-        balance: derived.customerBalance.get(c.id) || 0,
-        scooters: scooters.get(c.id) || 0,
-        lastPayment: lastPay.get(c.id),
-        overdue: overdue.has(c.id),
-      }))
+      .map((c) => {
+        // Owed on delivered sales (positive) or free credit (negative), booking advances left out.
+        const balance = round2((derived.customerBalance.get(c.id) || 0) + (derived.bookingAdvance.get(c.id) || 0));
+        return {
+          c,
+          balance,
+          bookingDue: bookingDue.get(c.id) || 0,
+          scooters: scooters.get(c.id) || 0,
+          lastPayment: lastPay.get(c.id),
+          overdue: overdue.has(c.id),
+        };
+      })
       .filter((r) => r.c.id !== WALK_IN_CUSTOMER_ID || Math.abs(r.balance) > 0.5);
   }, [data, derived]);
 
@@ -63,12 +70,14 @@ export default function Customers() {
     let receivable = 0;
     let credit = 0;
     let overdue = 0;
+    let bookings = 0;
     for (const r of rows) {
-      if (r.balance > 0) receivable += r.balance;
-      else credit += -r.balance;
+      if (r.balance > 0.5) receivable += r.balance;
+      else if (r.balance < -0.5) credit += -r.balance;
+      bookings += r.bookingDue;
       if (r.overdue) overdue++;
     }
-    return { receivable, credit, overdue };
+    return { receivable, credit, overdue, bookings };
   }, [rows]);
 
   const shown = useMemo(() => {
@@ -76,7 +85,7 @@ export default function Customers() {
     const digits = t.replace(/\D/g, '');
     return rows
       .filter((r) => {
-        if (filter === 'owe' && r.balance <= 0.5) return false;
+        if (filter === 'owe' && r.balance <= 0.5 && r.bookingDue <= 0.5) return false;
         if (filter === 'credit' && r.balance >= -0.5) return false;
         if (filter === 'overdue' && !r.overdue) return false;
         if (!t) return true;
@@ -87,7 +96,9 @@ export default function Customers() {
           (digits.length >= 3 && (r.c.cnic || '').replace(/\D/g, '').includes(digits))
         );
       })
-      .sort((a, b) => (filter === 'owe' || filter === 'overdue' ? b.balance - a.balance : cmpName(a.c.name, b.c.name)));
+      .sort((a, b) =>
+        filter === 'owe' || filter === 'overdue' ? Math.max(0, b.balance) + b.bookingDue - (Math.max(0, a.balance) + a.bookingDue) : cmpName(a.c.name, b.c.name)
+      );
   }, [rows, q, filter]);
 
   const { visible, more } = useShowMore(shown);
@@ -105,7 +116,14 @@ export default function Customers() {
 
       <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <StatTile label="Customers" value={rows.length} icon={<Users className="h-4 w-4" />} onClick={() => setFilter('all')} />
-        <StatTile label="Customers owe us" value={rs(stats.receivable)} tone="bad" icon={<Wallet className="h-4 w-4" />} onClick={() => setFilter('owe')} />
+        <StatTile
+          label="Customers owe us"
+          value={rs(stats.receivable)}
+          tone="bad"
+          hint={stats.bookings > 0.5 ? `Plus ${rs(stats.bookings)} left on bookings` : undefined}
+          icon={<Wallet className="h-4 w-4" />}
+          onClick={() => setFilter('owe')}
+        />
         <StatTile
           label="With late installments"
           value={stats.overdue}
@@ -126,7 +144,6 @@ export default function Customers() {
           <ToggleGroupItem value="overdue">Late installments</ToggleGroupItem>
           <ToggleGroupItem value="credit">Have credit{stats.credit > 0.5 ? ` (${rs(stats.credit)})` : ''}</ToggleGroupItem>
         </ToggleGroup>
-        <span className="ml-auto text-sm text-muted-foreground">{shown.length} shown</span>
       </div>
 
       {shown.length === 0 ? (
@@ -137,7 +154,7 @@ export default function Customers() {
           action={!rows.length && <Button onClick={() => setAdding(true)}>Add the first customer</Button>}
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -150,22 +167,28 @@ export default function Customers() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.map(({ c, balance, scooters, lastPayment, overdue }) => (
+              {visible.map(({ c, balance, bookingDue, scooters, lastPayment, overdue }) => (
                 <TableRow key={c.id} className="cursor-pointer" onClick={() => navigate(`/customers/${c.id}`)}>
                   <TableCell>
-                    <div className="font-medium">
-                      {c.name}
-                      {c.isActive === false && <span className="ml-2 text-xs text-muted-foreground">(inactive)</span>}
+                    <div className="flex items-center gap-3">
+                      <Avatar name={c.name} />
+                      <div className="min-w-0">
+                        <div className="font-semibold">
+                          {c.name}
+                          {c.isActive === false && <span className="ml-2 text-xs font-normal text-muted-foreground">(inactive)</span>}
+                        </div>
+                        {c.fatherName && <div className="text-[13px] text-muted-foreground">s/o {c.fatherName}</div>}
+                      </div>
                     </div>
-                    {c.fatherName && <div className="text-xs text-muted-foreground">s/o {c.fatherName}</div>}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">{c.phone || '-'}</TableCell>
                   <TableCell className="whitespace-nowrap font-mono text-xs">{c.cnic || '-'}</TableCell>
                   <TableCell className="text-center tabular-nums">{scooters || '-'}</TableCell>
                   <TableCell className="text-right">
                     <span className={cn('font-semibold tabular-nums', balance > 0.5 ? 'text-destructive' : balance < -0.5 ? 'text-success' : 'text-muted-foreground')}>
-                      {balance > 0.5 ? rs(balance) : balance < -0.5 ? `${rs(-balance)} credit` : 'Nil'}
+                      {balance > 0.5 ? rs(balance) : balance < -0.5 ? `${rs(-balance)} credit` : bookingDue > 0.5 ? '' : 'Nil'}
                     </span>
+                    {bookingDue > 0.5 && <div className="text-sm font-medium text-warning">{rs(bookingDue)} left on booking</div>}
                     {overdue && <div className="text-sm font-medium text-destructive">late installment</div>}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{lastPayment ? fmtDate(lastPayment) : '-'}</TableCell>

@@ -1,19 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, CalendarClock, CalendarDays, HandCoins, MessageCircle, MessageSquare, Printer, Wallet } from 'lucide-react';
-import { toast } from 'sonner';
+import { AlertTriangle, CalendarClock, CalendarDays, HandCoins, Printer, Wallet } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { EmptyState, Page, PageHeader, SaleStatusBadge, StatTile } from '@/components/showroom/common';
+import { Avatar, EmptyState, Page, PageHeader, SaleStatusBadge, StatTile } from '@/components/showroom/common';
 import { ReceivePaymentDialog } from '@/components/showroom/PaymentDialogs';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
 import { type InstallmentFin, daysOf } from '@/lib/showroom/derive';
 import { addPeriods } from '@/lib/showroom/installments';
 import { cmpText, fmtDate, parseDay, rs, todayStr } from '@/lib/showroom/format';
-import { fillTemplate, openWhatsApp } from '@/lib/showroom/messaging';
 import { printReport, type ReportColumn } from '@/lib/reportExport';
 import { cn } from '@/lib/utils';
 import type { Customer, Installment, Sale } from '@/types/showroom';
@@ -47,8 +45,53 @@ function tabFromUrl(v: string | null): Tab {
   return 'now';
 }
 
+type PillTone = 'bad' | 'warn' | 'muted';
+const PILL: Record<PillTone, string> = {
+  bad: 'bg-destructive/10 text-destructive',
+  warn: 'bg-warning/10 text-warning',
+  muted: 'bg-muted text-muted-foreground',
+};
+
+/** Small rounded status (5 days late, Due today, In 3 days). */
+function DuePill({ tone, children }: { tone: PillTone; children: ReactNode }) {
+  return (
+    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold', PILL[tone])}>
+      <span className="h-1.5 w-1.5 rounded-full bg-current opacity-80" />
+      {children}
+    </span>
+  );
+}
+
+/** Avatar, name (opens the customer) and one line under it. */
+function CustomerCell({ customer, sub }: { customer?: Customer; sub?: ReactNode }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Avatar name={customer?.name || '-'} className="h-10 w-10" />
+      <div className="min-w-0">
+        {customer ? (
+          <Link to={`/customers/${customer.id}`} className="font-semibold leading-snug hover:text-primary">
+            {customer.name}
+          </Link>
+        ) : (
+          '-'
+        )}
+        {sub && <div className="whitespace-nowrap text-[13px] text-muted-foreground">{sub}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** Collect is soft blue, so a long list stays calm; it fills in on hover. */
+function CollectButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button size="sm" onClick={onClick} className="gap-1.5 bg-primary/10 px-3.5 text-primary shadow-none hover:bg-primary hover:text-primary-foreground">
+      <HandCoins className="h-4 w-4" /> Collect
+    </Button>
+  );
+}
+
 export default function Installments() {
-  const { data, derived, settings, logMessage } = useShowroom();
+  const { data, derived, settings } = useShowroom();
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
   const [collect, setCollect] = useState<{ customerId: string; saleId: string } | null>(null);
@@ -143,42 +186,6 @@ export default function Installments() {
 
   const sum = (rows: InstRow[]) => rows.reduce((t, r) => t + r.fin.remaining, 0);
 
-  const sendWhatsApp = (r: InstRow) => {
-    if (!r.customer?.phone) {
-      toast.error('This customer has no phone number.');
-      return;
-    }
-    const template = r.fin.state === 'overdue' ? settings.messaging.overdueTemplate : settings.messaging.reminderTemplate;
-    const text = fillTemplate(template, {
-      name: r.customer.name,
-      seq: r.inst.seq,
-      amount: rs(r.fin.remaining),
-      model: r.model,
-      date: fmtDate(r.inst.dueDate),
-      store: settings.storeName,
-    });
-    openWhatsApp(r.customer.phone, text);
-    void logMessage({ channel: 'whatsapp', recipient: r.customer.phone, customerId: r.customer.id, text, status: 'opened', relatedType: 'installment', relatedId: r.inst.id });
-  };
-
-  const sendSms = (r: InstRow) => {
-    if (!r.customer?.phone) {
-      toast.error('This customer has no phone number.');
-      return;
-    }
-    const template = r.fin.state === 'overdue' ? settings.messaging.overdueTemplate : settings.messaging.reminderTemplate;
-    const text = fillTemplate(template, {
-      name: r.customer.name,
-      seq: r.inst.seq,
-      amount: rs(r.fin.remaining),
-      model: r.model,
-      date: fmtDate(r.inst.dueDate),
-      store: settings.storeName,
-    });
-    void logMessage({ channel: 'sms', recipient: r.customer.phone, customerId: r.customer.id, text, status: 'queued', relatedType: 'installment', relatedId: r.inst.id });
-    toast.success('SMS reminder queued.');
-  };
-
   const printList = (title: string, rows: InstRow[]) => {
     const columns: ReportColumn<InstRow>[] = [
       { header: 'Customer', value: (r) => r.customer?.name || '-' },
@@ -206,11 +213,11 @@ export default function Installments() {
     });
   };
 
-  const whenText = (r: InstRow) => {
-    if (r.fin.state === 'overdue') return { text: `${r.fin.daysLate} day${r.fin.daysLate === 1 ? '' : 's'} late`, cls: 'text-destructive font-semibold' };
-    if (r.fin.state === 'due_today') return { text: 'Due today', cls: 'text-warning font-semibold' };
+  const whenText = (r: InstRow): { text: string; tone: PillTone } => {
+    if (r.fin.state === 'overdue') return { text: `${r.fin.daysLate} day${r.fin.daysLate === 1 ? '' : 's'} late`, tone: 'bad' };
+    if (r.fin.state === 'due_today') return { text: 'Due today', tone: 'warn' };
     const n = daysBetween(today, r.inst.dueDate);
-    return { text: n === 1 ? 'Tomorrow' : `In ${n} days`, cls: 'text-muted-foreground' };
+    return { text: n === 1 ? 'Tomorrow' : `In ${n} days`, tone: 'muted' };
   };
 
   const instTable = (rows: InstRow[], emptyTitle: string, emptyText?: string) =>
@@ -219,7 +226,7 @@ export default function Installments() {
     ) : (
       <ShowMore rows={rows}>
         {(visible, more) => (
-          <div className="overflow-x-auto rounded-lg border bg-card">
+          <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -237,48 +244,30 @@ export default function Installments() {
                   return (
                     <TableRow key={r.inst.id}>
                       <TableCell>
-                        {r.customer ? (
-                          <Link to={`/customers/${r.customer.id}`} className="font-semibold hover:underline">
-                            {r.customer.name}
-                          </Link>
-                        ) : (
-                          '-'
-                        )}
-                        <div className="text-sm text-muted-foreground">{r.customer?.phone}</div>
+                        <CustomerCell customer={r.customer} sub={r.customer?.phone} />
                       </TableCell>
                       <TableCell>
-                        <div className="max-w-[240px] truncate">{r.model}</div>
-                        <Link to={`/sales/${r.sale.id}`} className="text-sm text-muted-foreground hover:text-primary hover:underline">
+                        <div className="max-w-[240px] truncate font-medium">{r.model}</div>
+                        <Link to={`/sales/${r.sale.id}`} className="text-[13px] text-muted-foreground hover:text-primary">
                           Sale {r.sale.number}
                         </Link>
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        {r.inst.seq} of {r.sale.plan?.count}
+                        <span className="font-semibold tabular-nums">{r.inst.seq}</span>
+                        <span className="text-muted-foreground"> of {r.sale.plan?.count}</span>
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        <div>{fmtDate(r.inst.dueDate)}</div>
-                        <div className={cn('text-sm', when.cls)}>{when.text}</div>
+                        <DuePill tone={when.tone}>{when.text}</DuePill>
+                        <div className="mt-1 text-[13px] text-muted-foreground">{fmtDate(r.inst.dueDate)}</div>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-right">
-                        <div className="text-base font-bold tabular-nums">{rs(r.fin.remaining)}</div>
-                        {(r.inst.lateFee || 0) > 0 && <div className="text-sm text-destructive">incl. late fee {rs(r.inst.lateFee || 0)}</div>}
-                        {r.fin.isPartial && <div className="text-sm text-muted-foreground">part paid</div>}
+                        <div className="text-[16px] font-bold tabular-nums">{rs(r.fin.remaining)}</div>
+                        {r.fin.isPartial && <div className="text-[13px] text-muted-foreground">part paid</div>}
+                        {(r.inst.lateFee || 0) > 0 && <div className="text-[13px] text-muted-foreground">incl. {rs(r.inst.lateFee || 0)} late fee</div>}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-right">
-                        <div className="flex justify-end gap-1.5">
-                          {can.receivePayments && (
-                            <Button onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })}>
-                              <HandCoins className="h-4 w-4" /> Collect
-                            </Button>
-                          )}
-                          <Button variant="outline" title="Send a WhatsApp reminder" onClick={() => sendWhatsApp(r)} disabled={!r.customer?.phone}>
-                            <MessageCircle className="h-4 w-4" /> Remind
-                          </Button>
-                          {settings.messaging.smsEnabled && (
-                            <Button variant="ghost" size="icon" title="Queue an SMS reminder" onClick={() => sendSms(r)} disabled={!r.customer?.phone}>
-                              <MessageSquare className="h-4 w-4" />
-                            </Button>
-                          )}
+                        <div className="flex items-center justify-end gap-1">
+                          {can.receivePayments && <CollectButton onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })} />}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -292,14 +281,13 @@ export default function Installments() {
       </ShowMore>
     );
 
-  const listHeader = (text: string, title: string, rows: InstRow[]) => (
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <p className="text-[15px] text-muted-foreground">{text}</p>
-      <Button variant="outline" size="sm" disabled={!rows.length} onClick={() => printList(title, rows)}>
-        <Printer className="h-4 w-4" /> Print list
-      </Button>
-    </div>
-  );
+  // The two collection lists can be printed; the button sits beside the tabs.
+  const printable =
+    tab === 'now'
+      ? { title: 'Installments to collect', rows: now, note: '' }
+      : tab === 'week'
+        ? { title: `Recovery list: late and due by ${fmtDate(weekEnd)}`, rows: week, note: `Due up to ${fmtDate(weekEnd)}` }
+        : null;
 
   return (
     <Page>
@@ -312,20 +300,28 @@ export default function Installments() {
       </div>
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="mb-4 flex h-auto flex-wrap">
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+        <TabsList className="h-auto max-w-full flex-wrap">
           <TabsTrigger value="now">Collect now ({now.length})</TabsTrigger>
           <TabsTrigger value="week">This week ({week.length})</TabsTrigger>
           <TabsTrigger value="upcoming">Coming up ({upcoming.length})</TabsTrigger>
           {(promised.length > 0 || tab === 'promised') && <TabsTrigger value="promised">Promised to pay ({promised.length})</TabsTrigger>}
           <TabsTrigger value="plans">All plans ({plans.length})</TabsTrigger>
         </TabsList>
+          {printable && (
+            <div className="ml-auto flex items-center gap-3">
+              {printable.note && <span className="text-[14px] text-muted-foreground">{printable.note}</span>}
+              <Button variant="outline" size="sm" disabled={!printable.rows.length} onClick={() => printList(printable.title, printable.rows)}>
+                <Printer className="h-4 w-4" /> Print list
+              </Button>
+            </div>
+          )}
+        </div>
 
         <TabsContent value="now">
-          {listHeader('Late ones first.', 'Installments to collect', now)}
           {instTable(now, 'Nothing to collect today', 'No installment is late or due today.')}
         </TabsContent>
         <TabsContent value="week">
-          {listHeader(`Due up to ${fmtDate(weekEnd)}, late ones first.`, `Recovery list: late and due by ${fmtDate(weekEnd)}`, week)}
           {instTable(week, 'Nothing to collect this week')}
         </TabsContent>
         <TabsContent value="upcoming">
@@ -336,7 +332,7 @@ export default function Installments() {
           {promised.length === 0 ? (
             <EmptyState title="No promised payments" />
           ) : (
-            <div className="overflow-x-auto rounded-lg border bg-card">
+            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -350,49 +346,33 @@ export default function Installments() {
                 <TableBody>
                   {promised.map((r) => {
                     const late = (r.sale.promisedDate || '') < today;
+                    const gap = r.sale.promisedDate ? daysBetween(today, r.sale.promisedDate) : 0;
+                    const pill = late
+                      ? `${-gap} day${gap === -1 ? '' : 's'} late`
+                      : gap === 0
+                        ? 'Today'
+                        : gap === 1
+                          ? 'Tomorrow'
+                          : `In ${gap} days`;
                     return (
                       <TableRow key={r.sale.id}>
                         <TableCell>
-                          {r.customer ? (
-                            <Link to={`/customers/${r.customer.id}`} className="font-semibold hover:underline">
-                              {r.customer.name}
-                            </Link>
-                          ) : (
-                            '-'
-                          )}
-                          <div className="text-sm text-muted-foreground">{r.customer?.phone}</div>
+                          <CustomerCell customer={r.customer} sub={r.customer?.phone} />
                         </TableCell>
                         <TableCell>
-                          <div className="max-w-[240px] truncate">{r.model}</div>
-                          <Link to={`/sales/${r.sale.id}`} className="text-sm text-muted-foreground hover:text-primary hover:underline">
+                          <div className="max-w-[240px] truncate font-medium">{r.model}</div>
+                          <Link to={`/sales/${r.sale.id}`} className="text-[13px] text-muted-foreground hover:text-primary">
                             Sale {r.sale.number}
                           </Link>
                         </TableCell>
                         <TableCell className="whitespace-nowrap">
-                          <div>{fmtDate(r.sale.promisedDate)}</div>
-                          {late && <div className="text-sm font-semibold text-destructive">Date passed</div>}
+                          <DuePill tone={late ? 'bad' : gap === 0 ? 'warn' : 'muted'}>{pill}</DuePill>
+                          <div className="mt-1 text-[13px] text-muted-foreground">{fmtDate(r.sale.promisedDate)}</div>
                         </TableCell>
-                        <TableCell className="text-right text-base font-bold tabular-nums">{rs(r.fin.balance)}</TableCell>
+                        <TableCell className="whitespace-nowrap text-right text-[16px] font-bold tabular-nums">{rs(r.fin.balance)}</TableCell>
                         <TableCell className="whitespace-nowrap text-right">
-                          <div className="flex justify-end gap-1.5">
-                            {can.receivePayments && (
-                              <Button onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })}>
-                                <HandCoins className="h-4 w-4" /> Collect
-                              </Button>
-                            )}
-                            <Button
-                              variant="outline"
-                              title="Send a WhatsApp reminder"
-                              disabled={!r.customer?.phone}
-                              onClick={() => {
-                                if (!r.customer?.phone) return;
-                                const text = `Dear ${r.customer.name}, the balance of ${rs(r.fin.balance)} for ${r.model} (${r.sale.number}) was promised for ${fmtDate(r.sale.promisedDate)}. Please clear it. - ${settings.storeName}`;
-                                openWhatsApp(r.customer.phone, text);
-                                void logMessage({ channel: 'whatsapp', recipient: r.customer.phone, customerId: r.customer.id, text, status: 'opened', relatedType: 'sale', relatedId: r.sale.id });
-                              }}
-                            >
-                              <MessageCircle className="h-4 w-4" /> Remind
-                            </Button>
+                          <div className="flex items-center justify-end gap-1">
+                            {can.receivePayments && <CollectButton onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })} />}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -408,14 +388,14 @@ export default function Installments() {
           {plans.length === 0 ? (
             <EmptyState title="No installment plans yet" />
           ) : (
-            <div className="overflow-x-auto rounded-lg border bg-card">
+            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Customer</TableHead>
                     <TableHead>Scooter</TableHead>
                     <TableHead>Plan</TableHead>
-                    <TableHead className="text-center">Paid</TableHead>
+                    <TableHead>Paid</TableHead>
                     <TableHead className="text-right">Still to pay</TableHead>
                     <TableHead>Next due</TableHead>
                     <TableHead />
@@ -429,41 +409,48 @@ export default function Installments() {
                     return (
                       <TableRow key={p.sale.id}>
                         <TableCell>
-                          {p.customer ? (
-                            <Link to={`/customers/${p.customer.id}`} className="font-semibold hover:underline">
-                              {p.customer.name}
-                            </Link>
-                          ) : (
-                            '-'
-                          )}
-                          <div>
-                            <Link to={`/sales/${p.sale.id}`} className="text-sm text-muted-foreground hover:text-primary hover:underline">
-                              Sale {p.sale.number}
-                            </Link>
-                          </div>
+                          <CustomerCell
+                            customer={p.customer}
+                            sub={
+                              <Link to={`/sales/${p.sale.id}`} className="hover:text-primary">
+                                Sale {p.sale.number}
+                              </Link>
+                            }
+                          />
                         </TableCell>
                         <TableCell>
-                          <div className="max-w-[220px] truncate">{p.model}</div>
+                          <div className="max-w-[220px] truncate font-medium">{p.model}</div>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap">
+                        <TableCell className="min-w-[180px]">
                           {plan.count} × {rs(plan.installmentAmount)} {plan.frequency === 'weekly' ? 'weekly' : 'monthly'}
-                          <div className="text-sm text-muted-foreground">
+                          <div className="text-[13px] text-muted-foreground">
                             {fmtDate(plan.firstDueDate)} → {fmtDate(lastDue)}
                           </div>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-center tabular-nums">
-                          {p.paidCount} of {p.count}
+                        <TableCell className="whitespace-nowrap">
+                          {/* How much of the plan is paid: a short bar and the count. */}
+                          <div className="flex items-center gap-2.5">
+                            <span className="block h-1.5 w-12 overflow-hidden rounded-full bg-muted">
+                              <span className="block h-full rounded-full bg-success" style={{ width: `${p.count ? Math.round((p.paidCount / p.count) * 100) : 0}%` }} />
+                            </span>
+                            <span className="text-[13.5px] tabular-nums">
+                              <span className="font-semibold">{p.paidCount}</span>
+                              <span className="text-muted-foreground"> of {p.count}</span>
+                            </span>
+                          </div>
                         </TableCell>
                         <TableCell className={cn('text-right font-bold tabular-nums', owes && 'text-destructive')}>{rs(p.fin.balance)}</TableCell>
                         <TableCell className="whitespace-nowrap">
                           {p.next ? fmtDate(p.next.dueDate) : '-'}
-                          {p.overdueCount > 0 && <div className="text-sm font-semibold text-destructive">{p.overdueCount} late</div>}
+                          {p.overdueCount > 0 && (
+                            <div className="mt-1">
+                              <DuePill tone="bad">{p.overdueCount} late</DuePill>
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-right">
                           {owes && can.receivePayments ? (
-                            <Button size="sm" onClick={() => setCollect({ customerId: p.sale.customerId, saleId: p.sale.id })}>
-                              <HandCoins className="h-4 w-4" /> Collect
-                            </Button>
+                            <CollectButton onClick={() => setCollect({ customerId: p.sale.customerId, saleId: p.sale.id })} />
                           ) : (
                             <SaleStatusBadge status={p.fin.status} />
                           )}

@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useShowroom } from '@/contexts/useShowroom';
-import { customerCredit } from '@/lib/showroom/derive';
+import { customerPosition, positionText } from '@/lib/showroom/derive';
 import { allocateReceipt } from '@/lib/showroom/installments';
 import { fmtDate, rs, todayStr } from '@/lib/showroom/format';
 import { fillTemplate, openWhatsApp } from '@/lib/showroom/messaging';
@@ -18,8 +18,13 @@ import type { Payment, PaymentSplit } from '@/types/showroom';
 import { Field } from './common';
 import { PaymentSplitsEditor, defaultSplit, splitsTotal } from './PaymentSplitsEditor';
 import { usePrintCtx } from './printing';
+import { useWithWarnings } from './warningConfirmContext';
 
-/** Sends (opens) a WhatsApp message for a receipt and logs it. */
+/**
+ * Sends (opens) a WhatsApp message for a receipt and logs it. "Remaining balance" is what is
+ * still to pay on the sale or booking the receipt was for (the same figure the sale page shows),
+ * or, for a general receipt, everything the customer still has to pay, bookings included.
+ */
 export function useReceiptWhatsApp() {
   const { derived, settings, logMessage } = useShowroom();
   return (p: Payment) => {
@@ -28,12 +33,13 @@ export function useReceiptWhatsApp() {
       toast.error('This customer has no phone number.');
       return;
     }
-    const bal = derived.customerBalance.get(c.id) || 0;
+    const saleIds = new Set([p.saleId, ...(p.allocations || []).map((a) => a.saleId)].filter((x): x is string => !!x));
+    const remaining = saleIds.size === 1 ? derived.saleFin.get([...saleIds][0])?.balance || 0 : customerPosition(derived, c.id).toPay;
     const text = fillTemplate(settings.messaging.receiptTemplate, {
       name: c.name,
       amount: rs(p.amount),
       receipt: p.receiptNo,
-      balance: rs(Math.max(0, bal)),
+      balance: rs(remaining),
       store: settings.storeName,
     });
     openWhatsApp(c.phone, text);
@@ -60,12 +66,14 @@ export function ReceivePaymentDialog({
 }) {
   const { data, derived, accounts, receiveCustomerPayment, fresh } = useShowroom();
   const { ctx } = usePrintCtx();
+  const withWarnings = useWithWarnings();
   const sendWhatsApp = useReceiptWhatsApp();
   const customer = derived.customerById.get(customerId);
   const sale = saleId ? derived.saleById.get(saleId) : undefined;
   const fin = saleId ? derived.saleFin.get(saleId) : undefined;
-  const balance = derived.customerBalance.get(customerId) || 0;
-  const target = sale ? fin?.balance || 0 : Math.max(0, balance);
+  const pos = customerPosition(derived, customerId);
+  // A general receipt pays delivered sales first, then open bookings (see allocateReceipt).
+  const target = sale ? fin?.balance || 0 : pos.toPay;
 
   const nextInstallment = useMemo(() => {
     if (!saleId) return undefined;
@@ -105,8 +113,8 @@ export function ReceivePaymentDialog({
   if (open !== lastOpen) {
     setLastOpen(open);
     if (open) {
-      const suggested = nextInstallment ? derived.instFin.get(nextInstallment.id)?.remaining || 0 : target;
-      setSplits([defaultSplit(accounts, Math.round(suggested))]);
+      // Starts at 0: staff type what the customer pays, or tap one of the amounts above.
+      setSplits([defaultSplit(accounts, 0)]);
       setNote('');
       setDate(todayStr());
       setDone(null);
@@ -123,7 +131,8 @@ export function ReceivePaymentDialog({
   const submit = async () => {
     setBusy(true);
     try {
-      const p = await receiveCustomerPayment({ customerId, saleId, splits, note, date });
+      const p = await withWarnings((confirmed) => receiveCustomerPayment({ customerId, saleId, splits, note, date, confirmed }));
+      if (!p) return;
       toast.success(`Receipt ${p.receiptNo} saved: ${rs(p.amount)}`);
       if (print) printReceipt({ ...ctx, ...fresh() }, p);
       setDone(p);
@@ -142,7 +151,7 @@ export function ReceivePaymentDialog({
           <DialogTitle className="text-xl">{done ? `Payment saved: receipt ${done.receiptNo}` : 'Collect payment'}</DialogTitle>
           <DialogDescription className="text-[15px]">
             {customer?.name}
-            {sale ? ` · sale ${sale.number}` : ''} · {balance >= 0 ? `owes ${rs(balance)}` : `credit ${rs(-balance)}`}
+            {sale ? ` · ${sale.status === 'booked' ? 'booking' : 'sale'} ${sale.number}` : ''} · {positionText(pos)}
           </DialogDescription>
         </DialogHeader>
 
@@ -150,8 +159,8 @@ export function ReceivePaymentDialog({
           <div className="space-y-3 py-2 text-center">
             <p className="text-3xl font-bold tabular-nums text-success">{rs(done.amount)}</p>
             <p className="text-[15px] text-muted-foreground">
-              Still to pay now: {rs(Math.max(0, derived.customerBalance.get(customerId) || 0))}
-              {customerCredit(derived, customerId) > 0 && ` · credit ${rs(customerCredit(derived, customerId))}`}
+              {sale ? `Still to pay on ${sale.number}: ${rs(derived.saleFin.get(sale.id)?.balance || 0)} · ` : ''}
+              {positionText(customerPosition(derived, customerId))}
             </p>
             <div className="flex justify-center gap-2">
               <Button variant="outline" onClick={() => printReceipt({ ...ctx, ...fresh() }, done)}>
@@ -185,7 +194,7 @@ export function ReceivePaymentDialog({
                 )}
               </div>
             )}
-            {quickAmounts.length > 1 && (
+            {quickAmounts.length > 0 && (
               <div className="space-y-2">
                 <p className="text-[15px] font-semibold">How much is the customer paying?</p>
                 <div className="flex flex-wrap gap-2">
@@ -209,7 +218,7 @@ export function ReceivePaymentDialog({
             <div className="space-y-2">
               <p className="text-[15px] font-semibold">Money received</p>
               {/* With installments, paying less than the full balance is normal: no "short" warning then. */}
-              <PaymentSplitsEditor value={splits} onChange={setSplits} target={quickAmounts.length > 1 ? undefined : target} />
+              <PaymentSplitsEditor value={splits} onChange={setSplits} target={quickAmounts.length > 0 ? undefined : target} />
             </div>
             {amount > 0 && (
               <div className="rounded-lg border p-3 text-sm">
@@ -230,7 +239,7 @@ export function ReceivePaymentDialog({
                 })}
                 {preview.unallocated > 0.5 && (
                   <div className="flex justify-between text-success">
-                    <span>{balance > 0 && !sale ? 'Old balance / other dues' : 'Kept as customer credit'}</span>
+                    <span>{pos.owes > 0 && !sale ? 'Old balance / other dues' : 'Kept as customer credit'}</span>
                     <span className="tabular-nums">{rs(preview.unallocated)}</span>
                   </div>
                 )}
@@ -278,6 +287,7 @@ export function ReceivePaymentDialog({
 /** Reverse a receipt: a new reversal entry undoes it; the original stays on record. */
 export function ReversePaymentDialog({ payment, onOpenChange }: { payment: Payment | null; onOpenChange: (o: boolean) => void }) {
   const { reversePayment, derived } = useShowroom();
+  const withWarnings = useWithWarnings();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const party = payment ? (payment.partyType === 'customer' ? derived.customerById.get(payment.partyId) : derived.supplierById.get(payment.partyId)) : undefined;
@@ -286,7 +296,8 @@ export function ReversePaymentDialog({ payment, onOpenChange }: { payment: Payme
     if (!payment) return;
     setBusy(true);
     try {
-      const rev = await reversePayment(payment.id, reason);
+      const rev = await withWarnings((confirmed) => reversePayment(payment.id, reason, { confirmed }));
+      if (!rev) return;
       toast.success(`${payment.receiptNo} reversed by ${rev.receiptNo}`);
       setReason('');
       onOpenChange(false);

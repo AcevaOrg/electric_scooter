@@ -23,6 +23,7 @@ import type {
   ScooterUnit,
   ShowroomData,
   UnitStatus,
+  WarrantyTerm,
 } from '@/types/showroom';
 import {
   accountLinesFrom,
@@ -358,8 +359,9 @@ export interface UnitHistory {
   warranty: WarrantyLine[];
 }
 
-export function warrantyLines(model: ScooterModel | undefined, start: string | undefined, today = todayStr()): WarrantyLine[] {
-  return (model?.warranty || []).map((w) => {
+/** Each part's cover from `start`. `terms`: the sale's copy of the warranty, or the model's terms. */
+export function warrantyLines(terms: WarrantyTerm[] | undefined, start: string | undefined, today = todayStr()): WarrantyLine[] {
+  return (terms || []).map((w) => {
     const months = (w.months || 0) + (w.extraMonths || 0);
     const end = start && months ? addPeriods(start, months, 'monthly') : undefined;
     return {
@@ -406,7 +408,11 @@ export function unitHistory(data: ShowroomData, d: Derived, unitId: string, toda
     currentSale,
     payments: currentSale ? d.paymentsBySale.get(currentSale.id) || [] : [],
     linkedExpenses: live(data.expenses).filter((e) => e.unitId === unitId),
-    warranty: warrantyLines(model, delivered ? dayOf(currentSale.deliveredAt || currentSale.date) : undefined, today),
+    warranty: warrantyLines(
+      currentSale ? currentSale.lines.find((l) => l.kind === 'unit')?.warranty ?? model?.warranty : model?.warranty,
+      delivered ? dayOf(currentSale.deliveredAt || currentSale.date) : undefined,
+      today
+    ),
   };
 }
 
@@ -614,7 +620,9 @@ export function customerDues(data: ShowroomData, d: Derived, opts: { branch?: st
   const today = opts.today || todayStr();
   const rows: CustomerDueRow[] = [];
   // Only customers who owe something are looked at, and only their own sales.
-  for (const [customerId, balance] of d.customerBalance) {
+  for (const [customerId, ledgerBalance] of d.customerBalance) {
+    // An advance on an open booking is held for that booking: it does not pay delivered sales.
+    const balance = round2(ledgerBalance + (d.bookingAdvance.get(customerId) || 0));
     if (balance <= 0.5) continue;
     const c = d.customerById.get(customerId);
     if (!c || !branchOk(c.branchId, opts.branch)) continue;
@@ -1287,6 +1295,8 @@ export function warrantyExpiry(data: ShowroomData, d: Derived, opts: { today?: s
   // A warranty that started before this day has ended already: those sales are skipped unread.
   let longest = 0;
   for (const m of d.modelById.values()) for (const w of m.warranty || []) longest = Math.max(longest, (w.months || 0) + (w.extraMonths || 0));
+  // A sale keeps its own copy of the warranty, which can be longer than the model's terms today.
+  for (const s of data.sales) for (const l of s.lines) for (const w of l.warranty || []) longest = Math.max(longest, (w.months || 0) + (w.extraMonths || 0));
   const oldest = addDays(addPeriods(today, -longest, 'monthly'), -3);
   for (const s of data.sales) {
     if (s.isDeleted || (s.status !== 'open' && s.status !== 'paid') || !branchOk(s.branchId, opts.branch)) continue;
@@ -1299,7 +1309,7 @@ export function warrantyExpiry(data: ShowroomData, d: Derived, opts: { today?: s
       const u = d.unitById.get(l.unitId);
       if (!u || u.saleId !== s.id) continue;
       const m = d.modelById.get(u.modelId);
-      for (const w of warrantyLines(m, start, today)) {
+      for (const w of warrantyLines(l.warranty ?? m?.warranty, start, today)) {
         if (w.daysLeft === undefined || w.daysLeft < 0 || w.daysLeft > opts.withinDays) continue;
         rows.push({
           key: `${s.id}:${l.id}:${w.part}`,
@@ -1447,7 +1457,8 @@ export function dashboardStats(data: ShowroomData, d: Derived, opts: { branch?: 
     owedToSuppliers: sum([...d.supplierBalance.values()].filter((v) => v > 0)),
     receivables: sum(
       [...d.customerBalance]
-        .filter(([id, bal]) => bal > 0 && branchOk(d.customerById.get(id)?.branchId, b) && d.customerById.has(id))
+        .map(([id, bal]) => [id, round2(bal + (d.bookingAdvance.get(id) || 0))] as const)
+        .filter(([id, bal]) => bal > 0.5 && branchOk(d.customerById.get(id)?.branchId, b) && d.customerById.has(id))
         .map(([, bal]) => bal)
     ),
     lowStockParts: live(data.parts)

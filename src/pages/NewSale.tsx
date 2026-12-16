@@ -47,16 +47,19 @@ import { defaultPlanState, downPaymentOf, planPreviewOf, toPlanInput, type PlanS
 import { PartSearch } from '@/components/showroom/sales/PartSearch';
 import { clearSaleDraft, readSaleDraft, writeSaleDraft } from '@/components/showroom/sales/saleDraft';
 import { ScooterCard } from '@/components/showroom/sales/ScooterCard';
+import { WarrantyPanel } from '@/components/showroom/sales/WarrantyPanel';
+import { warrantyUnitOf } from '@/lib/showroom/warrantyTerms';
 import { modelSpecs } from '@/components/showroom/sales/scooterSpecs';
 import { useShowroom } from '@/contexts/useShowroom';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
 import { useAuth } from '@/contexts/useAuth';
 import { WALK_IN_CUSTOMER_ID } from '@/data/defaults';
 import type { NewSaleInput, SaleResult } from '@/data/actions';
-import { customerCredit } from '@/lib/showroom/derive';
+import { customerCredit, customerOwes } from '@/lib/showroom/derive';
 import { fmtDate, newId, round2, rs, todayStr } from '@/lib/showroom/format';
 import { printReceipt, printSaleDoc, type SaleDoc } from '@/lib/showroom/print';
 import { cn } from '@/lib/utils';
-import type { Part, PaymentMode, PaymentSplit, ScooterUnit } from '@/types/showroom';
+import type { Part, PaymentMode, PaymentSplit, ScooterUnit, WarrantyTerm } from '@/types/showroom';
 
 interface PartLine {
   key: string;
@@ -112,6 +115,7 @@ type ExtraKey = 'parts' | 'free' | 'charges' | 'notes';
 
 export default function NewSale() {
   const { data, derived, settings, accounts, buildSaleLines, saleTotals, createSale, fresh } = useShowroom();
+  const withWarnings = useWithWarnings();
   const { can, user } = useAuth();
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -129,14 +133,15 @@ export default function NewSale() {
   const [saleDate, setSaleDate] = useState(() => fromDraft('saleDate', todayStr()));
   const [unitId, setUnitId] = useState(() => fromDraft('unitId', ''));
   const [unitPrice, setUnitPrice] = useState(() => fromDraft('unitPrice', 0));
-  const [unitDiscount, setUnitDiscount] = useState(() => fromDraft('unitDiscount', 0));
+  // The discount is given in one place, beside the total. A scooter discount left in an old draft is added to it.
+  const unitDiscount = 0;
   const [bookByModel, setBookByModel] = useState(() => fromDraft('bookByModel', false));
   const [bookingModelId, setBookingModelId] = useState(() => fromDraft('bookingModelId', ''));
   const [bookingColor, setBookingColor] = useState(() => fromDraft('bookingColor', ''));
   const [parts, setParts] = useState<PartLine[]>(() => fromDraft<PartLine[]>('parts', []));
   const [freeItems, setFreeItems] = useState<FreeLine[]>(() => fromDraft<FreeLine[]>('freeItems', []));
   const [charges, setCharges] = useState<ChargeLine[]>(() => fromDraft<ChargeLine[]>('charges', []));
-  const [discount, setDiscount] = useState(() => fromDraft('discount', 0));
+  const [discount, setDiscount] = useState(() => fromDraft('discount', 0) + fromDraft('unitDiscount', 0));
   const [regOn, setRegOn] = useState(() => fromDraft('regOn', false));
   const [regFee, setRegFee] = useState(() => fromDraft('regFee', settings.registrationFee || 0));
   const [plateCharge, setPlateCharge] = useState(() => fromDraft('plateCharge', settings.plateCharge || 0));
@@ -205,6 +210,22 @@ export default function NewSale() {
   const useModelBooking = mode === 'booking' && bookByModel && !unitId;
   const hasScooter = !!unit || (useModelBooking && !!bookingModel);
 
+  // Warranty comes from the model; the admin may change it for this sale (null = the model's terms).
+  const warrantyModel = unit ? derived.modelById.get(unit.modelId) : useModelBooking ? bookingModel : undefined;
+  const [warrantyEdit, setWarrantyEdit] = useState<WarrantyTerm[] | null>(null);
+  useEffect(() => setWarrantyEdit(null), [warrantyModel?.id]);
+  const warrantyTerms = warrantyEdit ?? warrantyModel?.warranty ?? [];
+  const warrantyPanel = warrantyModel ? (
+    <WarrantyPanel
+      terms={warrantyTerms}
+      changed={!!warrantyEdit}
+      start={mode === 'booking' ? undefined : saleDate}
+      unit={warrantyUnitOf(settings)}
+      canEdit={can.manageSettings}
+      onChange={setWarrantyEdit}
+    />
+  ) : null;
+
   // A walk-in customer can only buy parts with full payment.
   useEffect(() => {
     if (customerId === WALK_IN_CUSTOMER_ID && (hasScooter || mode !== 'full')) setCustomerId('');
@@ -255,7 +276,7 @@ export default function NewSale() {
   }, [target, splitsTouched, accounts]);
 
   const customer = customerId ? derived.customerById.get(customerId) : undefined;
-  const customerBalance = customerId ? derived.customerBalance.get(customerId) || 0 : 0;
+  const customerBalance = customerId ? customerOwes(derived, customerId) : 0;
   // Free gifts and charges go with a scooter or a part (a sale of only free items would be a Rs 0 bill).
   const nothingToSell = !calc.lines.some((l) => l.kind === 'unit' || l.kind === 'part');
 
@@ -263,7 +284,6 @@ export default function NewSale() {
   const pickUnit = useCallback((u: ScooterUnit) => {
     setUnitId(u.id);
     setUnitPrice(u.salePrice);
-    setUnitDiscount(0);
     setBookByModel(false);
   }, []);
 
@@ -291,7 +311,6 @@ export default function NewSale() {
     setSaleDate(todayStr());
     setUnitId('');
     setUnitPrice(0);
-    setUnitDiscount(0);
     setBookByModel(false);
     setBookingModelId('');
     setBookingColor('');
@@ -340,6 +359,7 @@ export default function NewSale() {
       unitId: unit?.id,
       unitPrice: unit || useModelBooking ? unitPrice : undefined,
       unitDiscount,
+      unitWarranty: warrantyEdit && can.manageSettings ? warrantyEdit : undefined,
       bookingModelId: useModelBooking ? bookingModelId : undefined,
       bookingColor: useModelBooking ? bookingColor || undefined : undefined,
       parts: parts.map((p) => ({ partId: p.partId, qty: p.qty, price: p.price, discount: p.discount })),
@@ -367,7 +387,8 @@ export default function NewSale() {
     };
     setBusy(true);
     try {
-      const r = await createSale(input);
+      const r = await withWarnings((confirmed) => createSale({ ...input, confirmed }));
+      if (!r) return;
       toast.success(`${r.sale.status === 'booked' ? 'Booking' : 'Sale'} ${r.sale.number} saved`);
       savedRef.current = true;
       setResult(r);
@@ -459,14 +480,10 @@ export default function NewSale() {
                   <div className="relative">
                     <ScooterCard unit={unit} showCost={can.seeCost} />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Field label="Sale price (Rs)" hint={unitPrice !== unit.salePrice ? `List price ${rs(unit.salePrice)}` : undefined}>
-                      <NumberInput value={unitPrice} onChange={setUnitPrice} min={0} className="h-11 text-base font-semibold md:text-base" />
-                    </Field>
-                    <Field label="Discount (Rs)">
-                      <NumberInput value={unitDiscount || ''} onChange={setUnitDiscount} min={0} placeholder="0" className="h-11 text-base md:text-base" />
-                    </Field>
-                  </div>
+                  <Field label="Sale price (Rs)" hint={unitPrice !== unit.salePrice ? `List price ${rs(unit.salePrice)}` : undefined}>
+                    <NumberInput value={unitPrice} onChange={setUnitPrice} min={0} className="h-11 text-base font-semibold md:text-base" />
+                  </Field>
+                  {warrantyPanel}
                   <Button variant="outline" size="sm" onClick={() => setUnitId('')}>
                     <X className="h-4 w-4" /> Choose another scooter
                   </Button>
@@ -513,18 +530,16 @@ export default function NewSale() {
                     <Field label="Agreed price (Rs)">
                       <NumberInput value={unitPrice} onChange={setUnitPrice} min={0} />
                     </Field>
-                    <Field label="Discount (Rs)">
-                      <NumberInput value={unitDiscount || ''} onChange={setUnitDiscount} min={0} placeholder="0" />
-                    </Field>
                   </div>
                   {bookingModel && <p className="text-sm text-muted-foreground">{modelSpecs(bookingModel)}</p>}
+                  {warrantyPanel}
                 </div>
               ) : (
                 <div className="space-y-2">
                   <UnitScanInput
                     onSelect={pickUnit}
                     browse
-                    placeholder="Click here to choose a scooter, or scan its QR sticker"
+                    placeholder="Type or scan the chassis number, or click to choose"
                     className="[&_input]:h-12 [&_input]:text-base"
                   />
                 </div>

@@ -6,12 +6,14 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useShowroom } from '@/contexts/useShowroom';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
 import { Field, NumberInput } from '@/components/showroom/common';
 import type { ScooterUnit } from '@/types/showroom';
 
 /** Correct a scooter's numbers, colour, year, price or notes. Cost only while it is in stock. */
 export function UnitEditDialog({ unit, onOpenChange }: { unit: ScooterUnit | null; onOpenChange: (o: boolean) => void }) {
   const { updateUnit, derived, settings, branches } = useShowroom();
+  const withWarnings = useWithWarnings();
   const [form, setForm] = useState<Partial<ScooterUnit>>({});
   const [busy, setBusy] = useState(false);
   const [lastId, setLastId] = useState<string | null>(null);
@@ -30,7 +32,7 @@ export function UnitEditDialog({ unit, onOpenChange }: { unit: ScooterUnit | nul
     if (!unit) return;
     setBusy(true);
     try {
-      await updateUnit(unit.id, {
+      const patch: Partial<ScooterUnit> = {
         motorNo: form.motorNo,
         chassisNo: form.chassisNo,
         batterySerials: form.batterySerials,
@@ -43,7 +45,12 @@ export function UnitEditDialog({ unit, onOpenChange }: { unit: ScooterUnit | nul
         notes: form.notes ?? '',
         branchId: form.branchId,
         purchaseCost: unit.status === 'in_stock' ? Number(form.purchaseCost) : undefined,
+      };
+      const done = await withWarnings(async (confirmed) => {
+        await updateUnit(unit.id, patch, { confirmed });
+        return true;
       });
+      if (!done) return;
       toast.success('Scooter updated');
       onOpenChange(false);
     } catch (err) {

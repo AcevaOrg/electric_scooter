@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Banknote, CalendarClock, Download, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { Banknote, CalendarClock, Download, Pencil, Plus, Printer, ReceiptText, Search, Trash2, Wrench } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
-import { ALL_BRANCHES, BranchSelect, EmptyState, Page, PageHeader, StatTile, inBranch } from '@/components/showroom/common';
+import { ALL_BRANCHES, BranchSelect, EmptyState, IconChip, Page, PageHeader, StatTile, inBranch } from '@/components/showroom/common';
+import { tintFor } from '@/components/showroom/nameTint';
+import { cn } from '@/lib/utils';
 import { DateRangeFilter } from '@/components/showroom/expenses/DateRangeFilter';
 import { PRESET_LABEL, inRange, rangeFor, type DateRange } from '@/components/showroom/expenses/dateRange';
 import { ExpenseFormDialog, PostRecurringDialog, RecurringFormDialog, UnitLink } from '@/components/showroom/expenses/ExpenseDialogs';
@@ -127,9 +129,11 @@ export default function Expenses() {
       />
 
       {recurring.some(isDue) && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm">
-          <CalendarClock className="h-4 w-4 text-warning" />
-          <span className="font-medium">Due this month:</span>
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-warning/25 bg-warning/[0.06] px-4 py-3 text-[14.5px] shadow-card">
+          <IconChip tone="warn">
+            <CalendarClock />
+          </IconChip>
+          <span className="font-semibold">Due this month</span>
           {recurring.filter(isDue).map((r) => (
             <Button key={r.id} size="sm" variant="outline" className="h-7" onClick={() => setPosting(r)}>
               {r.category} {r.amount ? rs(r.amount) : ''} · Post now
@@ -139,11 +143,11 @@ export default function Expenses() {
       )}
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label={`Total (${period})`} value={rs(total)} hint={`${rows.length} expense${rows.length === 1 ? '' : 's'}`} tone="primary" />
+        <StatTile label={`Total (${period})`} icon={<Banknote />} value={rs(total)} hint={`${rows.length} expense${rows.length === 1 ? '' : 's'}`} tone="primary" />
         {byCategory.slice(0, 2).map(([c, amt]) => (
-          <StatTile key={c} label={c} value={rs(amt)} hint={total ? `${Math.round((amt / total) * 100)}% of total` : undefined} />
+          <StatTile key={c} label={c} icon={<ReceiptText />} value={rs(amt)} hint={total ? `${Math.round((amt / total) * 100)}% of total` : undefined} />
         ))}
-        <StatTile label="Added to scooter costs" value={rs(linkedTotal)} />
+        <StatTile label="Added to scooter costs" icon={<Wrench />} value={rs(linkedTotal)} />
       </div>
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -213,7 +217,7 @@ export default function Expenses() {
           }
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -231,17 +235,17 @@ export default function Expenses() {
             <TableBody>
               {visible.map((e) => (
                 <TableRow key={e.id}>
-                  <TableCell className="font-mono text-xs">{e.number}</TableCell>
+                  <TableCell className="whitespace-nowrap font-mono text-xs">{e.number}</TableCell>
                   <TableCell className="whitespace-nowrap">{fmtDate(e.date)}</TableCell>
                   <TableCell>
-                    <Badge variant="outline">{e.category}</Badge>
+                    <span className={cn('inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-[13px] font-medium', tintFor(e.category))}>{e.category}</span>
                   </TableCell>
                   <TableCell className="text-right font-medium tabular-nums">{rs(e.amount)}</TableCell>
                   <TableCell className="whitespace-nowrap">{accountName(e.accountId)}</TableCell>
                   <TableCell>
                     <UnitLink unitId={e.unitId} />
                   </TableCell>
-                  <TableCell className="max-w-[260px] truncate text-muted-foreground" title={e.note}>
+                  <TableCell className="min-w-[150px] max-w-[260px] text-muted-foreground">
                     {e.note || '-'}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-muted-foreground">{e.userName}</TableCell>

@@ -10,6 +10,7 @@ import { useShowroom } from '@/contexts/useShowroom';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageErrorBoundary } from '@/components/layout/PageErrorBoundary';
+import { WarningConfirmProvider } from '@/components/showroom/WarningConfirmProvider';
 import type { Permissions } from '@/lib/showroom/permissions';
 import Login from './pages/Login';
 import NotFound from './pages/NotFound';
@@ -37,6 +38,7 @@ const pages = {
   ImportData: () => import('./pages/ImportData'),
   ActivityLog: () => import('./pages/ActivityLog'),
   Settings: () => import('./pages/Settings'),
+  DataCheck: () => import('./pages/DataCheck'),
 };
 const Dashboard = lazy(pages.Dashboard);
 const NewSale = lazy(pages.NewSale);
@@ -59,6 +61,7 @@ const Reports = lazy(pages.Reports);
 const ImportData = lazy(pages.ImportData);
 const ActivityLog = lazy(pages.ActivityLog);
 const Settings = lazy(pages.Settings);
+const DataCheck = lazy(pages.DataCheck);
 
 /**
  * Once the first screen is up, the other pages are fetched quietly in the background (most used
@@ -143,6 +146,7 @@ function AppRoutes() {
       <Route path="/import" element={p(<ImportData />, 'importData')} />
       <Route path="/activity" element={p(<ActivityLog />, 'viewActivityLog')} />
       <Route path="/settings" element={p(<Settings />)} />
+      <Route path="/data-check" element={p(<DataCheck />, 'editMasterData')} />
       {/* Old address of the mart POS terminal. */}
       <Route path="/pos" element={<Navigate to="/sale" replace />} />
       <Route path="*" element={<NotFound />} />
@@ -158,7 +162,9 @@ const App = () => (
         <HashRouter>
           <AuthProvider>
             <ShowroomProvider>
-              <AppRoutes />
+              <WarningConfirmProvider>
+                <AppRoutes />
+              </WarningConfirmProvider>
             </ShowroomProvider>
           </AuthProvider>
         </HashRouter>

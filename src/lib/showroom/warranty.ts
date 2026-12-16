@@ -6,6 +6,7 @@ import type { ScooterUnit, ShowroomData, WarrantyClaim, WarrantyClaimStatus } fr
 import type { Derived } from './derive';
 import { dayOf, fmtDate } from './format';
 import { addPeriods } from './installments';
+import { saleWarrantyTerms } from './warrantyTerms';
 
 export const CLAIM_STATUS_LABEL: Record<WarrantyClaimStatus, string> = {
   received: 'Received',
@@ -60,20 +61,22 @@ export function claimCoverage(d: Derived, unit: ScooterUnit, part: string, date:
   if (!sale) return { inWarranty: false, note: 'This scooter has not been delivered to a customer.' };
   const start = dayOf(sale.deliveredAt || sale.date);
   const name = part.trim().toLowerCase();
+  // The warranty this scooter was sold with (the sale's copy), not the model's terms today.
+  const terms = saleWarrantyTerms(sale, d.modelById, unit.modelId);
   if (part === WHOLE_SCOOTER) {
-    const ends = (d.modelById.get(unit.modelId)?.warranty || [])
+    const ends = terms
       .map((t) => ((t.months || 0) + (t.extraMonths || 0) ? addPeriods(start, (t.months || 0) + (t.extraMonths || 0), 'monthly') : ''))
       .filter(Boolean)
       .sort();
     const last = ends[ends.length - 1];
-    if (!last) return { inWarranty: false, note: 'No warranty terms on this model.', start };
+    if (!last) return { inWarranty: false, note: 'No warranty was given with this scooter.', start };
     return last >= date
       ? { inWarranty: true, note: `Scooter is covered until ${fmtDate(last)} (longest part warranty).`, start, end: last }
       : { inWarranty: false, note: `All part warranties ended by ${fmtDate(last)}.`, start, end: last };
   }
-  const term = d.modelById.get(unit.modelId)?.warranty.find((w) => w.part.trim().toLowerCase() === name);
+  const term = terms.find((w) => w.part.trim().toLowerCase() === name);
   if (!name) return { inWarranty: false, note: 'Choose the part.', start };
-  if (!term) return { inWarranty: false, note: `No warranty term for "${part.trim()}" on this model.`, start };
+  if (!term) return { inWarranty: false, note: `No warranty term for "${part.trim()}" on this scooter.`, start };
   const months = (term.months || 0) + (term.extraMonths || 0);
   const end = months ? addPeriods(start, months, 'monthly') : undefined;
   const kmLimit = term.km || undefined;

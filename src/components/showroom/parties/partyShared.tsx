@@ -187,6 +187,7 @@ export function MoneyDialog({
   withDate,
   extra,
   submitLabel,
+  moneyOut,
   onSubmit,
 }: {
   open: boolean;
@@ -198,6 +199,9 @@ export function MoneyDialog({
   withDate?: boolean;
   extra?: ReactNode;
   submitLabel: string;
+  /** Money paid out: warn while typing when an account does not have that much. */
+  moneyOut?: boolean;
+  /** Resolves to false when nothing was saved (the user went back to fix a warning): the dialog stays open. */
   onSubmit: (args: { splits: PaymentSplit[]; note: string; date?: string }) => Promise<unknown>;
 }) {
   const { accounts } = useShowroom();
@@ -209,7 +213,8 @@ export function MoneyDialog({
   if (open !== lastOpen) {
     setLastOpen(open);
     if (open) {
-      setSplits([defaultSplit(accounts, Math.max(0, Math.round(target || 0)))]);
+      // Starts at 0: staff type the amount, or press "Fill" for the full amount.
+      setSplits([defaultSplit(accounts, 0)]);
       setNote('');
       setDate(todayStr());
     }
@@ -220,8 +225,8 @@ export function MoneyDialog({
   const submit = async () => {
     setBusy(true);
     try {
-      await onSubmit({ splits, note, date: withDate ? date : undefined });
-      onOpenChange(false);
+      const saved = await onSubmit({ splits, note, date: withDate ? date : undefined });
+      if (saved !== false) onOpenChange(false);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -237,7 +242,7 @@ export function MoneyDialog({
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <div className="space-y-4">
-          <PaymentSplitsEditor value={splits} onChange={setSplits} target={target} />
+          <PaymentSplitsEditor value={splits} onChange={setSplits} target={target} moneyOut={moneyOut} />
           {tooMuch && <p className="text-sm text-destructive">At most {rs(maxAmount!)}.</p>}
           {extra}
           <div className={cn('grid gap-3', withDate && 'sm:grid-cols-[160px_1fr]')}>

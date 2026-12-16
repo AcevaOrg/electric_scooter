@@ -25,6 +25,7 @@ import { LedgerStatement, MoneyDialog, SupplierFormDialog } from '@/components/s
 import { PAYMENT_KIND_LABEL, daysSince, methodsText, supplierInvoiceDues } from '@/components/showroom/parties/partyUtils';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
 import { cmpText, fmtDate, fmtDateTime, rs } from '@/lib/showroom/format';
 import { cn } from '@/lib/utils';
 import type { Payment } from '@/types/showroom';
@@ -35,6 +36,7 @@ export default function SupplierDetail() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const { data, derived, paySupplier, receiveSupplierRefund, deleteSupplier } = useShowroom();
+  const withWarnings = useWithWarnings();
   const { can } = useAuth();
   const supplier = derived.supplierById.get(id);
 
@@ -168,7 +170,7 @@ export default function SupplierDetail() {
           {invoices.length === 0 && !dueById.has('opening') ? (
             <EmptyState title="No purchase invoices yet" />
           ) : (
-            <div className="overflow-x-auto rounded-lg border bg-card">
+            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -228,7 +230,7 @@ export default function SupplierDetail() {
           {returns.length === 0 ? (
             <EmptyState title="No purchase returns" />
           ) : (
-            <div className="overflow-x-auto rounded-lg border bg-card">
+            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -275,7 +277,7 @@ export default function SupplierDetail() {
           {payments.length === 0 ? (
             <EmptyState title="No payments yet" />
           ) : (
-            <div className="overflow-x-auto rounded-lg border bg-card">
+            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -336,6 +338,7 @@ export default function SupplierDetail() {
         description={balance > 0 ? `We owe ${rs(balance)}.` : 'Nothing is owed right now; this becomes an advance to the supplier.'}
         target={payInvoice !== NO_INVOICE ? dueById.get(payInvoice)?.remaining : Math.max(0, balance)}
         withDate
+        moneyOut
         submitLabel="Pay"
         extra={
           <Field label="For invoice (optional)">
@@ -357,13 +360,17 @@ export default function SupplierDetail() {
           </Field>
         }
         onSubmit={async ({ splits, note, date }) => {
-          const p = await paySupplier({
-            supplierId: id,
-            splits,
-            note,
-            date,
-            purchaseInvoiceId: payInvoice !== NO_INVOICE ? payInvoice : undefined,
-          });
+          const p = await withWarnings((confirmed) =>
+            paySupplier({
+              supplierId: id,
+              splits,
+              note,
+              date,
+              purchaseInvoiceId: payInvoice !== NO_INVOICE ? payInvoice : undefined,
+              confirmed,
+            })
+          );
+          if (!p) return false;
           toast.success(`Payment ${p.receiptNo} saved`);
         }}
       />
@@ -375,7 +382,8 @@ export default function SupplierDetail() {
         target={Math.max(0, -balance)}
         submitLabel="Record refund"
         onSubmit={async ({ splits, note }) => {
-          const p = await receiveSupplierRefund({ supplierId: id, splits, note });
+          const p = await withWarnings((confirmed) => receiveSupplierRefund({ supplierId: id, splits, note, confirmed }));
+          if (!p) return false;
           toast.success(`Refund ${p.receiptNo} saved`);
         }}
       />

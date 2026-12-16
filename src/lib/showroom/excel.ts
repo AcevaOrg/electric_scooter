@@ -92,11 +92,26 @@ export async function readTable<F extends string>(
   return { rows, missing };
 }
 
+/**
+ * Text from a cell. A number Excel made of an ID (phone, CNIC, chassis, motor, battery) comes back in
+ * full digits, never as "1.23E+15" or with ".0".
+ */
 export const cellText = (v: Cell): string => {
   if (v === null || v === undefined) return '';
   if (v instanceof Date) return todayStr(v);
+  if (typeof v === 'number') return Number.isInteger(v) && Math.abs(v) < 1e21 ? BigInt(v).toString() : String(v);
   return String(v).trim();
 };
+
+/**
+ * True when Excel stored a long ID (16+ digits) as a number: Excel keeps only 15 digits, so the
+ * last ones are already wrong and the number has to be typed again in a Text column.
+ */
+export const lostDigits = (v: Cell): boolean => typeof v === 'number' && Number.isInteger(v) && Math.abs(v) >= 1e15;
+
+/** The message shown for a cell where `lostDigits` is true. */
+export const LOST_DIGITS =
+  'Excel changed this long number (it keeps only 15 digits). In Excel, set the column to Text, type the number again, and choose the file again.';
 
 /** Number from a cell ("1,25,000" and "Rs 1,000" work). NaN when it is not a number. */
 export const cellNum = (v: Cell): number => {
@@ -114,20 +129,35 @@ export const cellList = (v: Cell): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-/** Downloads an .xlsx file with one or more sheets. The first row of each sheet is bold. */
-export async function downloadXlsx(fileName: string, sheets: Array<{ name: string; rows: Cell[][]; widths?: number[] }>) {
-  const toCells = (rows: Cell[][]) =>
-    rows.map((r, i) =>
-      r.map((v) => {
+/**
+ * Downloads an .xlsx file with one or more sheets. The first row of each sheet is bold.
+ * `textColumns` (0-based) are ID columns such as phone, CNIC or chassis number: their cells are set
+ * to Excel's Text format, and `blankRows` empty Text rows are added under the data, so what staff
+ * type there stays exactly as typed (Excel does not drop a leading 0 or round a long number).
+ */
+export async function downloadXlsx(
+  fileName: string,
+  sheets: Array<{ name: string; rows: Cell[][]; widths?: number[]; textColumns?: number[]; blankRows?: number }>
+) {
+  type XCell = { value: string | number | Date; type?: StringConstructor; format?: string; fontWeight?: 'bold' } | null;
+  const toCells = (rows: Cell[][], textCols: Set<number>, blankRows: number, width: number): XCell[][] => {
+    const out: XCell[][] = rows.map((r, i) =>
+      r.map((v, j): XCell => {
+        if (i === 0) return v === null || v === undefined || v === '' ? null : { value: String(v), fontWeight: 'bold' };
+        if (textCols.has(j)) return { value: v === null || v === undefined ? '' : cellText(v), type: String, format: '@' };
         if (v === null || v === undefined || v === '') return null;
-        const value = typeof v === 'boolean' ? (v ? 'Yes' : 'No') : v;
-        return i === 0 ? { value, fontWeight: 'bold' as const } : { value };
+        return { value: typeof v === 'boolean' ? (v ? 'Yes' : 'No') : v };
       })
     );
+    if (textCols.size) {
+      for (let k = 0; k < blankRows; k++) out.push(Array.from({ length: width }, (_, j): XCell => (textCols.has(j) ? { value: '', type: String, format: '@' } : null)));
+    }
+    return out;
+  };
   const name = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`;
   await writeXlsxFile(
     sheets.map((s) => ({
-      data: toCells(s.rows),
+      data: toCells(s.rows, new Set(s.textColumns || []), s.blankRows || 0, Math.max(0, ...s.rows.map((r) => r.length))),
       sheet: s.name.slice(0, 31),
       columns: s.widths?.map((width) => ({ width })),
     })),

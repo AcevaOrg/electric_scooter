@@ -4,7 +4,7 @@ import { Plus, Search, Truck, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { EmptyState, Page, PageHeader, StatTile } from '@/components/showroom/common';
+import { Avatar, EmptyState, Page, PageHeader, Pill, StatTile } from '@/components/showroom/common';
 import { SupplierFormDialog } from '@/components/showroom/parties/partyShared';
 import { daysSince, supplierInvoiceDues } from '@/components/showroom/parties/partyUtils';
 import { useShowroom } from '@/contexts/useShowroom';
@@ -77,7 +77,6 @@ export default function Suppliers() {
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, company, phone, NTN" className="pl-9" />
         </div>
-        <span className="ml-auto text-sm text-muted-foreground">{shown.length} shown</span>
       </div>
 
       {shown.length === 0 ? (
@@ -88,7 +87,7 @@ export default function Suppliers() {
           action={!rows.length && <Button onClick={() => setAdding(true)}>Add the first supplier</Button>}
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -105,11 +104,16 @@ export default function Suppliers() {
               {visible.map(({ s, balance, lastInvoice, oldestUnpaidDays, invoiceCount }) => (
                 <TableRow key={s.id} className="cursor-pointer" onClick={() => navigate(`/suppliers/${s.id}`)}>
                   <TableCell>
-                    <div className="font-medium">
-                      {s.name}
-                      {s.isActive === false && <span className="ml-2 text-xs text-muted-foreground">(inactive)</span>}
+                    <div className="flex items-center gap-3">
+                      <Avatar name={s.name} />
+                      <div className="min-w-0">
+                        <div className="font-semibold">
+                          {s.name}
+                          {s.isActive === false && <span className="ml-2 text-xs font-normal text-muted-foreground">(inactive)</span>}
+                        </div>
+                        {s.company && <div className="text-[13px] text-muted-foreground">{s.company}</div>}
+                      </div>
                     </div>
-                    {s.company && <div className="text-xs text-muted-foreground">{s.company}</div>}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">{s.phone || '-'}</TableCell>
                   <TableCell className="whitespace-nowrap font-mono text-xs">{s.ntn || '-'}</TableCell>
@@ -118,8 +122,8 @@ export default function Suppliers() {
                   <TableCell className={cn('text-right font-semibold tabular-nums', balance > 0.5 ? 'text-destructive' : balance < -0.5 ? 'text-success' : 'text-muted-foreground')}>
                     {balance > 0.5 ? rs(balance) : balance < -0.5 ? `${rs(-balance)} (they owe)` : 'Nil'}
                   </TableCell>
-                  <TableCell className={cn('text-right tabular-nums', (oldestUnpaidDays || 0) > 30 && 'text-destructive')}>
-                    {oldestUnpaidDays !== undefined ? `${oldestUnpaidDays} days` : '-'}
+                  <TableCell className="text-right">
+                    {oldestUnpaidDays !== undefined ? <Pill tone={oldestUnpaidDays > 30 ? 'bad' : 'muted'}>{oldestUnpaidDays} days</Pill> : '-'}
                   </TableCell>
                 </TableRow>
               ))}

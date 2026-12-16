@@ -56,3 +56,6 @@ ehthumbs.db
 
 # Client documents stay on this PC (the repository is public)
 docs/Feature-Spec.pdf
+
+# Private notes and customer .env copies (never pushed)
+private/

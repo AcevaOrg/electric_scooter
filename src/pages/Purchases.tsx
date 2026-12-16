@@ -1,8 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Package, Plus, Search, Trash2, Undo2, X } from 'lucide-react';
+import { Bike, FileText, Package, Plus, Search, Trash2, Truck, Undo2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -11,7 +10,7 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useShowroom } from '@/contexts/useShowroom';
-import { EmptyState, Field, NumberInput, Page, PageHeader, StatTile } from '@/components/showroom/common';
+import { Avatar, EmptyState, Field, NumberInput, Page, PageHeader, Pill, StatTile } from '@/components/showroom/common';
 import { UnitScanInput } from '@/components/showroom/UnitScanInput';
 import { cmpText, fmtDate, rs, round2, todayStr } from '@/lib/showroom/format';
 import { cn } from '@/lib/utils';
@@ -22,6 +21,17 @@ const ANY = '__any__';
 
 function monthStart(): string {
   return `${todayStr().slice(0, 7)}-01`;
+}
+
+/** Supplier avatar and name in a list. */
+function SupplierName({ name }: { name?: string }) {
+  if (!name) return <>-</>;
+  return (
+    <div className="flex items-center gap-3">
+      <Avatar name={name} />
+      <span className="font-semibold">{name}</span>
+    </div>
+  );
 }
 
 export default function Purchases() {
@@ -104,13 +114,14 @@ function InvoicesTab() {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="This month" value={rs(thisMonth.reduce((s, p) => s + p.total, 0))} hint={`${thisMonth.length} invoice(s)`} />
+        <StatTile label="This month" icon={<FileText />} value={rs(thisMonth.reduce((s, p) => s + p.total, 0))} hint={`${thisMonth.length} invoice(s)`} />
         <StatTile
           label="Scooters in this month"
+          icon={<Bike />}
           value={thisMonth.reduce((s, p) => s + p.lines.filter((l) => l.kind === 'model').reduce((x, l) => x + l.qty, 0), 0)}
         />
-        <StatTile label="Shown below" value={rs(total)} hint={`${posted.length} invoice(s), ${scooters} scooter(s)`} />
-        <StatTile label="Owed to suppliers" value={rs(payable)} tone={payable > 0 ? 'bad' : undefined} />
+        <StatTile label="Shown below" icon={<Package />} value={rs(total)} hint={`${posted.length} invoice(s), ${scooters} scooter(s)`} />
+        <StatTile label="Owed to suppliers" icon={<Truck />} value={rs(payable)} tone={payable > 0 ? 'bad' : undefined} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -155,7 +166,7 @@ function InvoicesTab() {
           }
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -173,9 +184,11 @@ function InvoicesTab() {
             <TableBody>
               {visible.map((p) => (
                 <TableRow key={p.id} className={cn('cursor-pointer', p.status === 'cancelled' && 'text-muted-foreground')} onClick={() => navigate(`/purchases/${p.id}`)}>
-                  <TableCell className="font-mono text-xs">{p.number}</TableCell>
-                  <TableCell>{fmtDate(p.date)}</TableCell>
-                  <TableCell className="font-medium">{derived.supplierById.get(p.supplierId)?.name || '-'}</TableCell>
+                  <TableCell className="whitespace-nowrap font-mono text-xs">{p.number}</TableCell>
+                  <TableCell className="whitespace-nowrap">{fmtDate(p.date)}</TableCell>
+                  <TableCell>
+                    <SupplierName name={derived.supplierById.get(p.supplierId)?.name} />
+                  </TableCell>
                   <TableCell>{p.supplierInvoiceNo || '-'}</TableCell>
                   <TableCell className="text-right tabular-nums">{p.lines.filter((l) => l.kind === 'model').reduce((s, l) => s + l.qty, 0)}</TableCell>
                   <TableCell className="text-right tabular-nums">{p.lines.filter((l) => l.kind === 'part').reduce((s, l) => s + l.qty, 0)}</TableCell>
@@ -186,13 +199,9 @@ function InvoicesTab() {
                   <TableCell className="text-right font-semibold tabular-nums">{rs(p.total)}</TableCell>
                   <TableCell>
                     {p.status === 'cancelled' ? (
-                      <Badge variant="outline" className="text-muted-foreground line-through">
-                        Cancelled
-                      </Badge>
+                      <Pill className="line-through">Cancelled</Pill>
                     ) : (
-                      <Badge variant="outline" className="border-success/40 text-success">
-                        Posted
-                      </Badge>
+                      <Pill tone="good">Posted</Pill>
                     )}
                   </TableCell>
                 </TableRow>
@@ -236,7 +245,7 @@ function ReturnsTab() {
       {rows.length === 0 ? (
         <EmptyState icon={<Undo2 className="h-10 w-10" />} title="No purchase returns" />
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -253,9 +262,11 @@ function ReturnsTab() {
             <TableBody>
               {visible.map((r) => (
                 <TableRow key={r.id}>
-                  <TableCell className="font-mono text-xs">{r.number}</TableCell>
-                  <TableCell>{fmtDate(r.date)}</TableCell>
-                  <TableCell className="font-medium">{derived.supplierById.get(r.supplierId)?.name || '-'}</TableCell>
+                  <TableCell className="whitespace-nowrap font-mono text-xs">{r.number}</TableCell>
+                  <TableCell className="whitespace-nowrap">{fmtDate(r.date)}</TableCell>
+                  <TableCell>
+                    <SupplierName name={derived.supplierById.get(r.supplierId)?.name} />
+                  </TableCell>
                   <TableCell>
                     <div className="flex flex-col gap-0.5">
                       {r.unitIds.map((id) => {

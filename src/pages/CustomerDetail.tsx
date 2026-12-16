@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Banknote, MessageCircle, Pencil, RotateCcw, ShoppingCart, Trash2, Undo2, UserRound } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Banknote, HandCoins, MessageCircle, Pencil, RotateCcw, ShoppingCart, Trash2, Undo2, UserRound, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   AlertDialog,
@@ -26,7 +26,8 @@ import { LedgerStatement, MoneyDialog } from '@/components/showroom/parties/part
 import { PAYMENT_KIND_LABEL, methodsText } from '@/components/showroom/parties/partyUtils';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
-import { PAYMENT_MODE_LABEL, customerCredit, revenueDate } from '@/lib/showroom/derive';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
+import { PAYMENT_MODE_LABEL, customerPosition, revenueDate } from '@/lib/showroom/derive';
 import { cmpText, fmtDate, fmtDateTime, rs } from '@/lib/showroom/format';
 import { openWhatsApp } from '@/lib/showroom/messaging';
 import { cn } from '@/lib/utils';
@@ -36,6 +37,7 @@ export default function CustomerDetail() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const { data, derived, settings, refundCustomer, deleteCustomer, logMessage } = useShowroom();
+  const withWarnings = useWithWarnings();
   const { can } = useAuth();
   const customer = derived.customerById.get(id);
 
@@ -65,8 +67,9 @@ export default function CustomerDetail() {
     );
   }
 
-  const balance = derived.customerBalance.get(id) || 0;
-  const credit = customerCredit(derived, id);
+  // Booking advances are held for the booking (not credit), and the rest of a booking is still to pay.
+  const pos = customerPosition(derived, id);
+  const credit = pos.credit;
   const overdue = [...derived.openInstallments.values()].filter((i) => i.customerId === id && derived.instFin.get(i.id)?.state === 'overdue');
   const overdueAmount = overdue.reduce((t, i) => t + (derived.instFin.get(i.id)?.remaining || 0), 0);
 
@@ -90,8 +93,8 @@ export default function CustomerDetail() {
 
   const whatsapp = () => {
     const text =
-      balance > 0.5
-        ? `Assalam-o-Alaikum ${customer.name}, your balance with ${settings.storeName} is ${rs(balance)}. Thank you.`
+      pos.toPay > 0.5
+        ? `Assalam-o-Alaikum ${customer.name}, your balance with ${settings.storeName} is ${rs(pos.toPay)}${pos.bookingDue > 0.5 ? ` (${rs(pos.bookingDue)} of it on your booking)` : ''}. Thank you.`
         : `Assalam-o-Alaikum ${customer.name}, `;
     if (!openWhatsApp(customer.phone, text)) {
       toast.error('This customer has no phone number.');
@@ -165,19 +168,22 @@ export default function CustomerDetail() {
       </div>
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Owes us" value={rs(Math.max(0, balance))} tone={balance > 0.5 ? 'bad' : undefined} />
+        <StatTile
+          label="Owes us"
+          icon={<HandCoins />}
+          value={rs(pos.owes)}
+          tone={pos.owes > 0.5 ? 'bad' : undefined}
+          hint={pos.bookingDue > 0.5 ? `Plus ${rs(pos.bookingDue)} left on booking(s), due at delivery` : undefined}
+        />
         <StatTile
           label="Customer credit"
+          icon={<Wallet />}
           value={rs(credit)}
           tone={credit > 0.5 ? 'good' : undefined}
-          hint={
-            (derived.bookingAdvance.get(id) || 0) > 0
-              ? `Plus ${rs(derived.bookingAdvance.get(id) || 0)} advance held for open booking(s)`
-              : 'Overpayment or refund due, used on the next sale'
-          }
+          hint={pos.advance > 0.5 ? `Not counted: ${rs(pos.advance)} advance held for open booking(s)` : undefined}
         />
-        <StatTile label="Late installments" value={overdue.length} tone={overdue.length ? 'bad' : undefined} hint={overdue.length ? rs(overdueAmount) : undefined} />
-        <StatTile label="Sales / bookings" value={sales.length} />
+        <StatTile label="Late installments" icon={<AlertTriangle />} value={overdue.length} tone={overdue.length ? 'bad' : undefined} hint={overdue.length ? rs(overdueAmount) : undefined} />
+        <StatTile label="Sales / bookings" icon={<ShoppingCart />} value={sales.length} />
       </div>
 
       <Tabs defaultValue="overview">
@@ -272,7 +278,7 @@ export default function CustomerDetail() {
           {payments.length === 0 ? (
             <EmptyState title="No receipts yet" />
           ) : (
-            <div className="overflow-x-auto rounded-lg border bg-card">
+            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -426,9 +432,11 @@ export default function CustomerDetail() {
         description={`${customer.name} has ${rs(credit)} credit.`}
         target={credit}
         maxAmount={credit}
+        moneyOut
         submitLabel="Refund"
         onSubmit={async ({ splits, note }) => {
-          const p = await refundCustomer({ customerId: id, splits, note });
+          const p = await withWarnings((confirmed) => refundCustomer({ customerId: id, splits, note, confirmed }));
+          if (!p) return false;
           toast.success(`Refund ${p.receiptNo} saved`);
         }}
       />
