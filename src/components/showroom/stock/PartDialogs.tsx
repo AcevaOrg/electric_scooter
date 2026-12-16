@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { useShowroom } from '@/contexts/useShowroom';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
 import { Field, NumberInput } from '@/components/showroom/common';
 import type { Part } from '@/types/showroom';
 
@@ -21,6 +22,7 @@ export function PartFormDialog({
   onSaved?: (p: Part) => void;
 }) {
   const { savePart, settings } = useShowroom();
+  const withWarnings = useWithWarnings();
   const [form, setForm] = useState<Partial<Part>>({});
   const [busy, setBusy] = useState(false);
   const [lastOpen, setLastOpen] = useState(false);
@@ -33,7 +35,8 @@ export function PartFormDialog({
   const submit = async () => {
     setBusy(true);
     try {
-      const p = await savePart(form);
+      const p = await withWarnings((confirmed) => savePart(form, { confirmed }));
+      if (!p) return;
       toast.success(part ? 'Part updated' : 'Part added');
       onSaved?.(p);
       onOpenChange(false);

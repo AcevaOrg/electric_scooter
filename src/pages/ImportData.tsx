@@ -1,15 +1,16 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Bike, CheckCircle2, Download, FileSpreadsheet, Loader2, Package, Truck, Upload, Users, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Bike, Download, FileSpreadsheet, Info, Loader2, Package, Truck, Upload, Users, Wrench, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
-import { Page, PageHeader } from '@/components/showroom/common';
-import { cellList, cellNum, cellText, downloadXlsx, readTable, type Cell } from '@/lib/showroom/excel';
+import { checkModel, checkPart, checkUnitPrice, phoneError } from '@/lib/showroom/validation';
+import { IconChip, Page, PageHeader, Pill } from '@/components/showroom/common';
+import { cn } from '@/lib/utils';
+import { LOST_DIGITS, cellList, cellNum, cellText, downloadXlsx, lostDigits, readTable, type Cell } from '@/lib/showroom/excel';
 import { formatCnic, normSerial, rs } from '@/lib/showroom/format';
 import type { Customer, Part, ScooterModel, Supplier, UnitCondition, WarrantyTerm } from '@/types/showroom';
 
@@ -24,6 +25,8 @@ interface ColSpec {
   required?: boolean;
   note: string;
   sample: string | number;
+  /** An ID (phone, CNIC, chassis ...): a Text column in the template, read as text, never as a number. */
+  text?: boolean;
 }
 
 interface RowError {
@@ -59,6 +62,8 @@ function rowReader(row: SheetRow, errors: RowError[], cols: ColSpec[]) {
   const text = (field: string, required = false) => {
     const t = cellText(row[field]);
     if (required && !t) err(field, 'Required');
+    // An ID that Excel turned into a long number has already lost its last digits.
+    if (t && cols.find((c) => c.field === field)?.text && lostDigits(row[field])) err(field, LOST_DIGITS);
     return t;
   };
   const num = (field: string, opts: { required?: boolean; min?: number; integer?: boolean } = {}) => {
@@ -110,7 +115,7 @@ function parseWarranty(text: string): WarrantyTerm[] | string {
   return terms;
 }
 
-function ImportCard<V>({ spec, disabled }: { spec: ImportSpec<V>; disabled?: boolean }) {
+function ImportCard<V>({ spec, step, disabled, disabledNote }: { spec: ImportSpec<V>; step: number; disabled?: boolean; disabledNote?: string }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -123,6 +128,8 @@ function ImportCard<V>({ spec, disabled }: { spec: ImportSpec<V>; disabled?: boo
           name: 'Data',
           rows: [spec.columns.map((c) => c.header), spec.columns.map((c) => c.sample)],
           widths: spec.columns.map((c) => Math.max(14, c.header.length + 4)),
+          textColumns: spec.columns.flatMap((c, i) => (c.text ? [i] : [])),
+          blankRows: 500,
         },
         {
           name: 'Notes',
@@ -185,33 +192,35 @@ function ImportCard<V>({ spec, disabled }: { spec: ImportSpec<V>; disabled?: boo
   const clean = result && result.errors.length === 0 && result.values.length > 0;
 
   return (
-    <Card>
-      <CardHeader className="space-y-1">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">{spec.icon}</div>
-            <div>
-              <CardTitle className="text-base">{spec.title}</CardTitle>
-              <CardDescription>{spec.description}</CardDescription>
-            </div>
-          </div>
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-center gap-4 p-5">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-[13px] font-bold text-muted-foreground">{step}</span>
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary [&_svg]:h-5 [&_svg]:w-5">{spec.icon}</span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[16px] font-semibold leading-tight">{spec.title}</h2>
+          <p className="mt-0.5 text-[13.5px] text-muted-foreground">{disabled && disabledNote ? disabledNote : spec.description}</p>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => void template()}>
-            <Download className="mr-1.5 h-4 w-4" /> Download template
-          </Button>
-          <Button variant="outline" size="sm" disabled={busy || disabled} onClick={() => inputRef.current?.click()}>
-            {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Upload className="mr-1.5 h-4 w-4" />} Choose file
-          </Button>
-          <input ref={inputRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
+        <div className="flex flex-wrap items-center gap-2">
           {result && (
-            <Button variant="ghost" size="sm" onClick={() => { setResult(null); setFileName(''); }}>
-              <X className="mr-1 h-4 w-4" /> Clear
+            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => { setResult(null); setFileName(''); }}>
+              <X className="h-4 w-4" /> Clear
             </Button>
           )}
+          <Button variant="outline" size="sm" onClick={() => void template()}>
+            <Download className="h-4 w-4" /> Template
+          </Button>
+          <Button
+            size="sm"
+            className="bg-primary/10 text-primary shadow-none hover:bg-primary hover:text-primary-foreground"
+            disabled={busy || disabled}
+            onClick={() => inputRef.current?.click()}
+          >
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Choose file
+          </Button>
+          <input ref={inputRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
         </div>
+      </div>
+      <div className={cn('space-y-3 px-5', result ? 'border-t pb-5 pt-4' : 'hidden')}>
 
         {result && (
           <div className="space-y-3">
@@ -220,19 +229,17 @@ function ImportCard<V>({ spec, disabled }: { spec: ImportSpec<V>; disabled?: boo
               <span className="font-medium">{fileName}</span>
               <span className="text-muted-foreground">· {result.count} row{result.count === 1 ? '' : 's'} read</span>
               {result.errors.length ? (
-                <Badge variant="outline" className="border-destructive/30 bg-destructive/10 text-destructive">
+                <Pill tone="bad">
                   {result.errors.length} problem{result.errors.length === 1 ? '' : 's'}
-                </Badge>
+                </Pill>
               ) : (
-                <Badge variant="outline" className="border-success/30 bg-success/15 text-success">
-                  <CheckCircle2 className="mr-1 h-3 w-3" /> Ready to import
-                </Badge>
+                <Pill tone="good">Ready to import</Pill>
               )}
             </div>
 
             {result.errors.length > 0 && (
-              <div className="rounded-lg border border-destructive/30">
-                <div className="flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              <div className="overflow-hidden rounded-xl border border-destructive/30">
+                <div className="flex items-center gap-2 border-b border-destructive/30 bg-destructive/[0.06] px-4 py-2.5 text-sm font-medium text-destructive">
                   <AlertTriangle className="h-4 w-4" /> Fix these in the file and choose it again. Nothing is saved until the file is clean.
                 </div>
                 <div className="max-h-64 overflow-auto">
@@ -260,7 +267,7 @@ function ImportCard<V>({ spec, disabled }: { spec: ImportSpec<V>; disabled?: boo
             )}
 
             {result.previews.length > 0 && (
-              <div className="max-h-72 overflow-auto rounded-lg border">
+              <div className="max-h-72 overflow-auto rounded-xl border">
                 <Table>
                   <TableHeader className="sticky top-0 bg-muted">
                     <TableRow>
@@ -293,7 +300,7 @@ function ImportCard<V>({ spec, disabled }: { spec: ImportSpec<V>; disabled?: boo
             </Button>
           </div>
         )}
-      </CardContent>
+      </div>
     </Card>
   );
 }
@@ -414,6 +421,9 @@ export default function ImportData() {
           defaultPurchasePrice: r.num('defaultPurchasePrice', { min: 0 }),
           salePrice: r.num('salePrice', { required: true, min: 0 }) ?? 0,
         };
+        // Same rules as the model form: a 15 W motor, a 1567 V battery or a Rs 0 price is refused.
+        const chk = checkModel(m);
+        chk.errors.forEach((e, i) => r.err(chk.errorFields[i], e));
         out.values.push(m);
         out.previews.push([
           brand,
@@ -440,15 +450,15 @@ export default function ImportData() {
     fileName: 'template-opening-stock',
     columns: [
       { field: 'model', header: 'Model', aliases: ['model name', 'brand model'], required: true, note: 'Brand and model name exactly as in the system, e.g. "DemoRide City 500"', sample: models[0] ? `${models[0].brand} ${models[0].name}` : 'DemoRide City 500' },
-      { field: 'motorNo', header: 'Motor number', aliases: ['motor no', 'motor'], required: true, note: 'Unique', sample: 'MTR000101' },
-      { field: 'chassisNo', header: 'Chassis number', aliases: ['chassis no', 'chassis', 'frame number', 'frame no'], required: true, note: 'Unique', sample: 'CHS000101' },
-      { field: 'batterySerials', header: 'Battery serial(s)', aliases: ['battery serials', 'battery serial', 'battery'], required: true, note: 'One per battery; separate two serials with a comma', sample: 'BAT000101' },
+      { field: 'motorNo', text: true, header: 'Motor number', aliases: ['motor no', 'motor'], required: true, note: 'Unique', sample: 'MTR000101' },
+      { field: 'chassisNo', text: true, header: 'Chassis number', aliases: ['chassis no', 'chassis', 'frame number', 'frame no'], required: true, note: 'Unique', sample: 'CHS000101' },
+      { field: 'batterySerials', text: true, header: 'Battery serial(s)', aliases: ['battery serials', 'battery serial', 'battery'], required: true, note: 'One per battery; separate two serials with a comma', sample: 'BAT000101' },
       { field: 'color', header: 'Colour', aliases: ['color'], required: true, note: "One of the model's colours", sample: models[0]?.colors[0] || 'Black' },
       { field: 'year', header: 'Year', aliases: ['manufacturing year', 'model year'], required: true, note: 'Manufacturing year', sample: new Date().getFullYear() },
       { field: 'cost', header: 'Cost', aliases: ['purchase cost', 'cost price'], required: true, note: 'What the scooter cost the shop, Rs (drives profit per scooter)', sample: 118000 },
       { field: 'salePrice', header: 'Sale price', aliases: ['price'], note: "Leave empty to use the model's sale price", sample: '' },
       { field: 'condition', header: 'Condition', note: 'New or Used. Empty = New', sample: 'New' },
-      { field: 'keyNo', header: 'Key number', aliases: ['key no', 'key'], note: 'Optional', sample: '' },
+      { field: 'keyNo', text: true, header: 'Key number', aliases: ['key no', 'key'], note: 'Optional', sample: '' },
       { field: 'supplier', header: 'Supplier', aliases: ['supplier name'], note: 'Optional. Must match a supplier already in the system', sample: '' },
     ],
     previewHeaders: ['Model', 'Motor no.', 'Chassis no.', 'Battery serials', 'Colour', 'Year', 'Cost', 'Sale price', 'Condition'],
@@ -475,6 +485,7 @@ export default function ImportData() {
           seen.set(value, row.rowNumber);
         }
         const batterySerials = cellList(row.batterySerials).map(normSerial).filter(Boolean);
+        if (lostDigits(row.batterySerials)) r.err('batterySerials', LOST_DIGITS);
         if (cellText(row.batterySerials) && model && batterySerials.length < (model.batteriesPerScooter || 1)) {
           r.err('batterySerials', `${model.name} has ${model.batteriesPerScooter} batteries: give ${model.batteriesPerScooter} serials`);
         } else if (!cellText(row.batterySerials)) {
@@ -490,6 +501,10 @@ export default function ImportData() {
         if (year !== undefined && (year < 2000 || year > maxYear)) r.err('year', `Year must be between 2000 and ${maxYear}`);
         const cost = r.num('cost', { required: true, min: 0 });
         const salePrice = r.num('salePrice', { min: 0 });
+        if (model && cost !== undefined) {
+          const chk = checkUnitPrice({ chassisNo, salePrice: salePrice ?? model.salePrice }, cost);
+          chk.errors.forEach((e, i) => r.err(chk.errorFields[i], e));
+        }
         const condText = r.text('condition').toLowerCase();
         let condition: UnitCondition = 'new';
         if (condText === 'used' || condText === 'old') condition = 'used';
@@ -540,8 +555,8 @@ export default function ImportData() {
     columns: [
       { field: 'name', header: 'Name', aliases: ['customer name', 'customer'], required: true, note: 'Full name', sample: 'Ali Raza' },
       { field: 'fatherName', header: 'Father name', aliases: ['father', 'so'], note: 'Optional', sample: 'Muhammad Raza' },
-      { field: 'phone', header: 'Phone', aliases: ['mobile', 'phone number', 'contact'], note: '03XX-XXXXXXX', sample: '0301-1234567' },
-      { field: 'cnic', header: 'CNIC', aliases: ['cnic number', 'nic', 'id card'], note: '13 digits, with or without dashes', sample: '35202-1234567-1' },
+      { field: 'phone', text: true, header: 'Phone', aliases: ['mobile', 'phone number', 'contact'], note: '03XX-XXXXXXX', sample: '0301-1234567' },
+      { field: 'cnic', text: true, header: 'CNIC', aliases: ['cnic number', 'nic', 'id card'], note: '13 digits, with or without dashes', sample: '35202-1234567-1' },
       { field: 'address', header: 'Address', note: 'Optional', sample: 'Model Town, Lahore' },
       { field: 'openingBalance', header: 'Balance due', aliases: ['balance', 'opening balance', 'dues', 'due'], note: 'What the customer owes now, Rs. A minus amount means the customer has paid in advance (credit).', sample: 25000 },
     ],
@@ -555,6 +570,8 @@ export default function ImportData() {
         const r = rowReader(row, out.errors, customerSpec.columns);
         const name = r.text('name', true);
         const phone = fixPhone(r.text('phone'));
+        const phoneProblem = phoneError(phone);
+        if (phoneProblem) r.err('phone', phoneProblem);
         const cnicRaw = r.text('cnic');
         let cnic: string | undefined;
         if (cnicRaw) {
@@ -586,9 +603,9 @@ export default function ImportData() {
     columns: [
       { field: 'name', header: 'Name', aliases: ['supplier name', 'supplier'], required: true, note: 'Supplier name', sample: 'DemoRide Distributors' },
       { field: 'company', header: 'Company', note: 'Optional', sample: 'DemoRide Pvt Ltd' },
-      { field: 'phone', header: 'Phone', aliases: ['mobile', 'contact'], note: 'Optional', sample: '0300-0000001' },
+      { field: 'phone', text: true, header: 'Phone', aliases: ['mobile', 'contact'], note: 'Optional', sample: '0300-0000001' },
       { field: 'address', header: 'Address', note: 'Optional', sample: 'Lahore' },
-      { field: 'ntn', header: 'NTN', note: 'Optional', sample: '' },
+      { field: 'ntn', text: true, header: 'NTN', note: 'Optional', sample: '' },
       { field: 'openingBalance', header: 'Balance (we owe)', aliases: ['balance', 'opening balance', 'payable', 'we owe'], note: 'What the shop owes this supplier now, Rs. A minus amount means the supplier owes the shop.', sample: 450000 },
     ],
     previewHeaders: ['Name', 'Company', 'Phone', 'Address', 'NTN', 'We owe'],
@@ -624,8 +641,8 @@ export default function ImportData() {
     fileName: 'template-parts',
     columns: [
       { field: 'name', header: 'Part name', aliases: ['name', 'item', 'item name'], required: true, note: 'e.g. 48V 3A charger', sample: '48V 3A charger' },
-      { field: 'sku', header: 'SKU', aliases: ['code', 'item code'], required: true, note: 'Your own short code, unique', sample: 'CHG-48V' },
-      { field: 'barcode', header: 'Barcode', aliases: ['ean'], note: 'Optional, unique (for scanning at the counter)', sample: '8960000000011' },
+      { field: 'sku', text: true, header: 'SKU', aliases: ['code', 'item code'], required: true, note: 'Your own short code, unique', sample: 'CHG-48V' },
+      { field: 'barcode', text: true, header: 'Barcode', aliases: ['ean'], note: 'Optional, unique (for scanning at the counter)', sample: '8960000000011' },
       { field: 'category', header: 'Category', note: settings.partCategories.join(', '), sample: 'Charger' },
       { field: 'unitCost', header: 'Cost', aliases: ['cost price', 'unit cost'], note: 'Cost per piece, Rs', sample: 3500 },
       { field: 'salePrice', header: 'Sale price', aliases: ['price'], note: 'Sale price per piece, Rs', sample: 5500 },
@@ -665,6 +682,9 @@ export default function ImportData() {
           openingQty: r.num('openingQty', { min: 0 }) ?? 0,
           minQty: r.num('minQty', { min: 0 }) ?? 0,
         };
+        // Same rules as the part form: a Rs 0 sale price is refused.
+        const chk = checkPart(v);
+        chk.errors.forEach((e, i) => r.err(chk.errorFields[i], e));
         out.values.push(v);
         out.previews.push([name, sku, barcode || '', v.category, rs(v.unitCost), rs(v.salePrice), String(v.openingQty), String(v.minQty)]);
       }
@@ -679,30 +699,45 @@ export default function ImportData() {
         title="Excel import"
         icon={<FileSpreadsheet className="h-5 w-5" />}
       />
-      <div className="mb-4 rounded-lg border bg-muted/40 px-4 py-3 text-sm">
-        <p>
-          <b>Order:</b> import scooter models first, then opening stock (it needs the models), then customers and suppliers. Download a template,
-          fill it in Excel (keep the header row), and choose the file.
-        </p>
-        <p className="mt-1 text-muted-foreground">
-          New scooters arriving from a supplier are not imported here: use{' '}
+      {/* How it works, in three steps. */}
+      <div className="mb-5 grid gap-3 sm:grid-cols-3">
+        {[
+          { icon: <Download />, title: 'Download the template', text: 'One Excel file for each list below.' },
+          { icon: <FileSpreadsheet />, title: 'Fill it in Excel', text: 'Keep the first (header) row as it is.' },
+          { icon: <Upload />, title: 'Choose the file', text: 'Every row is checked before anything is saved.' },
+        ].map((h, i) => (
+          <div key={h.title} className="flex items-center gap-3 rounded-xl border bg-card p-4 shadow-card">
+            <IconChip className="h-10 w-10 rounded-xl">{h.icon}</IconChip>
+            <div className="min-w-0">
+              <p className="text-[14.5px] font-semibold leading-tight">
+                <span className="text-muted-foreground">{i + 1}.</span> {h.title}
+              </p>
+              <p className="mt-0.5 text-[13px] text-muted-foreground">{h.text}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="space-y-3">
+        <ImportCard step={1} spec={modelSpec} />
+        <ImportCard step={2} spec={unitSpec} disabled={models.length === 0} disabledNote="Import the scooter models first: opening stock needs them." />
+        <ImportCard step={3} spec={customerSpec} />
+        <ImportCard step={4} spec={supplierSpec} />
+        <ImportCard step={5} spec={partSpec} />
+      </div>
+      <p className="mt-4 flex items-start gap-2 text-[13.5px] text-muted-foreground">
+        <Info className="mt-0.5 h-4 w-4 shrink-0" />
+        <span>
+          New scooters from a supplier are not imported here. Use{' '}
           {can.purchase ? (
-            <Link to="/purchases/new" className="text-primary underline">
-              Stock &gt; Add stock
+            <Link to="/purchases/new" className="font-medium text-primary hover:underline">
+              Add stock
             </Link>
           ) : (
-            'Stock > Add stock'
+            'Add stock'
           )}
-          , which can fill its scooter grid from an Excel file and records the supplier invoice.
-        </p>
-      </div>
-      <div className="grid gap-4 xl:grid-cols-2">
-        <ImportCard spec={modelSpec} />
-        <ImportCard spec={unitSpec} disabled={models.length === 0} />
-        <ImportCard spec={customerSpec} />
-        <ImportCard spec={supplierSpec} />
-        <ImportCard spec={partSpec} />
-      </div>
+          : it can fill its scooter list from an Excel file and records the supplier bill.
+        </span>
+      </p>
     </Page>
   );
 }

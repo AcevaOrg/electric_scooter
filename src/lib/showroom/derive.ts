@@ -31,7 +31,7 @@ import type {
   Supplier,
   UnitStatus,
 } from '@/types/showroom';
-import { dayOf, round2, todayStr } from './format';
+import { dayOf, round2, rs, todayStr } from './format';
 
 export type LedgerBook = 'customer' | 'supplier' | 'account';
 
@@ -1297,6 +1297,64 @@ export function customerCredit(d: Pick<Derived, 'customerBalance' | 'bookingAdva
   const bal = d.customerBalance.get(customerId) || 0;
   const free = -bal - (d.bookingAdvance.get(customerId) || 0);
   return free > 0.5 ? round2(free) : 0;
+}
+
+/**
+ * Where a customer stands, kept apart the way the showroom talks about it. The ledger balance
+ * alone is misleading when the customer has an open booking: the advance shows there as money
+ * paid (so as credit) and the rest of the booking price does not show at all.
+ */
+export interface CustomerPosition {
+  /** Owed now: delivered sales, opening balance and late fees, less any free credit. */
+  owes: number;
+  /** Free credit: an overpayment or refund due. Not the advance held for bookings. */
+  credit: number;
+  /** Advance paid on open bookings, held for them. */
+  advance: number;
+  /** Still to pay on open bookings (due when the scooter is handed over). */
+  bookingDue: number;
+  /** Everything still to come from the customer: owes + bookingDue. */
+  toPay: number;
+}
+
+export function customerPosition(
+  d: Pick<Derived, 'customerBalance' | 'bookingAdvance' | 'salesByCustomer' | 'saleFin'>,
+  customerId: string
+): CustomerPosition {
+  const advance = d.bookingAdvance.get(customerId) || 0;
+  const net = round2((d.customerBalance.get(customerId) || 0) + advance);
+  let bookingDue = 0;
+  for (const s of d.salesByCustomer.get(customerId) || []) if (s.status === 'booked') bookingDue += d.saleFin.get(s.id)?.balance || 0;
+  const owes = net > 0.5 ? net : 0;
+  const due = round2(bookingDue);
+  return { owes, credit: net < -0.5 ? -net : 0, advance: round2(advance), bookingDue: due, toPay: round2(owes + due) };
+}
+
+/** Still to pay on open bookings, per customer (only customers with something to pay). */
+export function bookingDueByCustomer(d: Pick<Derived, 'openSales' | 'saleFin'>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const s of d.openSales.values()) {
+    if (s.status !== 'booked') continue;
+    const due = d.saleFin.get(s.id)?.balance || 0;
+    if (due > 0.5) out.set(s.customerId, round2((out.get(s.customerId) || 0) + due));
+  }
+  return out;
+}
+
+/** "owes Rs 10,000 · Rs 5,212 left on booking · credit Rs 2,000", leaving out what is zero. */
+export function positionText(p: Pick<CustomerPosition, 'owes' | 'bookingDue' | 'credit' | 'advance'>): string {
+  const parts: string[] = [];
+  if (p.owes > 0.5) parts.push(`owes ${rs(p.owes)}`);
+  if (p.bookingDue > 0.5) parts.push(`${rs(p.bookingDue)} left on booking`);
+  if (p.credit > 0.5) parts.push(`credit ${rs(p.credit)}`);
+  if (!parts.length) parts.push(p.advance > 0.5 ? 'booking fully paid' : 'nothing to pay');
+  return parts.join(' · ');
+}
+
+/** Owed now (delivered sales, opening balance, late fees), with booking advances not counted as payments. */
+export function customerOwes(d: Pick<Derived, 'customerBalance' | 'bookingAdvance'>, customerId: string): number {
+  const net = round2((d.customerBalance.get(customerId) || 0) + (d.bookingAdvance.get(customerId) || 0));
+  return net > 0.5 ? net : 0;
 }
 
 export const UNIT_STATUS_LABEL: Record<UnitStatus, string> = {

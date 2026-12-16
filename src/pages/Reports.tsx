@@ -131,16 +131,16 @@ export default function Reports() {
                       key={r.key}
                       type="button"
                       onClick={() => open(r.key)}
-                      className="flex min-w-0 items-center gap-3.5 rounded-xl border bg-card p-4 text-left shadow-card transition-colors hover:border-primary/40 hover:bg-muted/50"
+                      className="group flex min-w-0 items-center gap-3.5 rounded-xl border bg-card p-4 text-left shadow-card transition-[box-shadow,border-color] hover:border-primary/35 hover:shadow-raised focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25"
                     >
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                         <r.icon className="h-5 w-5" />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-[16px] font-semibold">{r.label}</span>
                         <span className="mt-0.5 block text-[13.5px] leading-snug text-muted-foreground">{r.hint}</span>
                       </span>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60 group-hover:text-foreground" />
                     </button>
                   ))}
                 </div>
@@ -191,7 +191,7 @@ export default function Reports() {
       </Button>
       <PageHeader title={current.label} icon={<current.icon className="h-5 w-5" />} />
       {(current.range || (current.branch && multiBranch)) && (
-        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 shadow-card">
+        <div className="mb-4 flex flex-wrap items-center gap-3">
           {current.range && (
             <RangeFilter
               preset={preset}

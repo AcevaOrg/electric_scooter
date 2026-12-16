@@ -11,6 +11,7 @@ import { PaymentSplitsEditor, defaultSplit, splitsTotal } from '@/components/sho
 import { UnitScanInput } from '@/components/showroom/UnitScanInput';
 import { usePrintCtx } from '@/components/showroom/printing';
 import { useShowroom } from '@/contexts/useShowroom';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
 import { PAYMENT_MODE_LABEL } from '@/lib/showroom/derive';
 import { round2, rs, todayStr } from '@/lib/showroom/format';
 import { printSaleDoc } from '@/lib/showroom/print';
@@ -25,6 +26,7 @@ type DeliverMode = 'full' | 'partial' | 'installment';
 /** Hand over a booked scooter: the booking becomes a sale (full, partial or installments). */
 export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { derived, settings, accounts, deliverBooking, fresh } = useShowroom();
+  const withWarnings = useWithWarnings();
   const { ctx } = usePrintCtx();
   const fin = derived.saleFin.get(sale.id);
   const unitLine = sale.lines.find((l) => l.kind === 'unit');
@@ -81,14 +83,18 @@ export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale;
     }
     setBusy(true);
     try {
-      const r = await deliverBooking(sale.id, {
-        unitId: unit.id,
-        paymentMode: mode,
-        plan: mode === 'installment' ? toPlanInput(plan, planPrice) : undefined,
-        promisedDate: mode === 'partial' ? promisedDate || undefined : undefined,
-        payment: { splits },
-        registration: regOn && !sale.registrationId ? { registrationFee: regFee, plateCharge } : undefined,
-      });
+      const r = await withWarnings((confirmed) =>
+        deliverBooking(sale.id, {
+          unitId: unit.id,
+          paymentMode: mode,
+          plan: mode === 'installment' ? toPlanInput(plan, planPrice) : undefined,
+          promisedDate: mode === 'partial' ? promisedDate || undefined : undefined,
+          payment: { splits },
+          registration: regOn && !sale.registrationId ? { registrationFee: regFee, plateCharge } : undefined,
+          confirmed,
+        })
+      );
+      if (!r) return;
       toast.success(`${sale.number} delivered`, {
         action: {
           label: 'Print invoice',
@@ -242,6 +248,7 @@ export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale;
 /** Cancel a booking: the scooter goes back in stock; the advance is refunded, kept, or left as credit. */
 export function CancelBookingDialog({ sale, open, onOpenChange }: { sale: Sale; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { derived, accounts, cancelBooking } = useShowroom();
+  const withWarnings = useWithWarnings();
   const paid = derived.saleFin.get(sale.id)?.paid || 0;
   const [forfeit, setForfeit] = useState(0);
   const [reason, setReason] = useState('');
@@ -268,7 +275,11 @@ export function CancelBookingDialog({ sale, open, onOpenChange }: { sale: Sale; 
   const submit = async () => {
     setBusy(true);
     try {
-      await cancelBooking(sale.id, { forfeit, reason, refund: { splits } });
+      const done = await withWarnings(async (confirmed) => {
+        await cancelBooking(sale.id, { forfeit, reason, refund: { splits }, confirmed });
+        return true;
+      });
+      if (!done) return;
       toast.success(`Booking ${sale.number} cancelled`);
       onOpenChange(false);
     } catch (err) {
@@ -294,6 +305,7 @@ export function CancelBookingDialog({ sale, open, onOpenChange }: { sale: Sale; 
           <div className="space-y-2">
             <p className="text-sm font-medium">Refund now (up to {rs(maxRefund)})</p>
             <PaymentSplitsEditor
+              moneyOut
               value={splits}
               onChange={(v) => {
                 setSplits(v);
@@ -324,6 +336,7 @@ export function CancelBookingDialog({ sale, open, onOpenChange }: { sale: Sale; 
 /** Sale return: scooter back in stock; paid money refunded or kept as credit, minus a deduction. */
 export function ReturnSaleDialog({ sale, open, onOpenChange }: { sale: Sale; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { derived, accounts, returnSale } = useShowroom();
+  const withWarnings = useWithWarnings();
   const fin = derived.saleFin.get(sale.id);
   const paid = fin?.paid || 0;
   const [deduction, setDeduction] = useState(0);
@@ -333,7 +346,9 @@ export function ReturnSaleDialog({ sale, open, onOpenChange }: { sale: Sale; ope
   const [busy, setBusy] = useState(false);
 
   // Same rule as the returnSale action: what the customer has left after the return.
-  const balanceAfter = round2((derived.customerBalance.get(sale.customerId) || 0) - sale.total - (fin?.lateFees || 0) + deduction);
+  const balanceAfter = round2(
+    (derived.customerBalance.get(sale.customerId) || 0) - sale.total - (fin?.lateFees || 0) + deduction + (derived.bookingAdvance.get(sale.customerId) || 0)
+  );
   const maxRefund = balanceAfter < 0 ? round2(-balanceAfter) : 0;
 
   useEffect(() => {
@@ -354,7 +369,11 @@ export function ReturnSaleDialog({ sale, open, onOpenChange }: { sale: Sale; ope
   const submit = async () => {
     setBusy(true);
     try {
-      await returnSale(sale.id, { deduction, reason, refund: { splits } });
+      const done = await withWarnings(async (confirmed) => {
+        await returnSale(sale.id, { deduction, reason, refund: { splits }, confirmed });
+        return true;
+      });
+      if (!done) return;
       toast.success(`Sale ${sale.number} returned`);
       onOpenChange(false);
     } catch (err) {
@@ -381,6 +400,7 @@ export function ReturnSaleDialog({ sale, open, onOpenChange }: { sale: Sale; ope
           <div className="space-y-2">
             <p className="text-sm font-medium">Refund now (up to {rs(maxRefund)})</p>
             <PaymentSplitsEditor
+              moneyOut
               value={splits}
               onChange={(v) => {
                 setSplits(v);

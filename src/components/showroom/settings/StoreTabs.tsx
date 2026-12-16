@@ -10,6 +10,8 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useShowroom } from '@/contexts/useShowroom';
 import { Field, NumberInput } from '@/components/showroom/common';
+import { Chips } from '@/components/showroom/Chips';
+import type { WarrantyUnit } from '@/lib/showroom/warrantyTerms';
 import { logoToDataUrl } from '@/lib/showroom/images';
 import { addPeriods, previewPlan } from '@/lib/showroom/installments';
 import { rs, todayStr } from '@/lib/showroom/format';
@@ -342,6 +344,25 @@ export function SalesDefaultsTab() {
           <Field label="Stock aging warning (days)">
             <NumberInput value={agingDays} onChange={setAgingDays} min={1} step={1} />
           </Field>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">Warranty</CardTitle>
+          <CardDescription className="text-[14px]">How long each part is covered is set per model, under Stock → Models.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <p className="text-[14px] font-medium">Warranty is given in</p>
+          <Chips<WarrantyUnit>
+            label="Warranty unit"
+            value={inst.warrantyUnit === 'years' ? 'years' : 'months'}
+            onChange={(v) => set({ warrantyUnit: v })}
+            options={[
+              { value: 'months', label: 'Months' },
+              { value: 'years', label: 'Years' },
+            ]}
+          />
+          <p className="text-[13px] text-muted-foreground">The model form, the sale screen and the printed invoice and warranty card show warranty this way.</p>
         </CardContent>
       </Card>
       <Card>

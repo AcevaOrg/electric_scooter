@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Ban, Banknote, Package, QrCode } from 'lucide-react';
+import { ArrowLeft, Ban, Banknote, Bike, FileText, Package, QrCode, Truck } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
 import { EmptyState, Field, Page, PageHeader, StatTile, UnitStatusBadge } from '@/components/showroom/common';
 import { PaymentSplitsEditor, defaultSplit, splitsTotal } from '@/components/showroom/PaymentSplitsEditor';
 import { PurchasePrintButton, ReceiptPrintButton } from '@/components/showroom/printing';
@@ -99,16 +100,17 @@ export default function PurchaseDetail() {
       )}
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Invoice total" value={rs(inv.total)} hint={`Goods ${rs(inv.subtotal)}${inv.extraCostTotal ? ` + extra ${rs(inv.extraCostTotal)}` : ''}`} />
-        <StatTile label="Paid against this invoice" value={rs(paidOnInvoice)} />
+        <StatTile label="Invoice total" icon={<FileText />} value={rs(inv.total)} hint={`Goods ${rs(inv.subtotal)}${inv.extraCostTotal ? ` + extra ${rs(inv.extraCostTotal)}` : ''}`} />
+        <StatTile label="Paid against this invoice" icon={<Banknote />} value={rs(paidOnInvoice)} />
         <StatTile
           label="Supplier balance (all invoices)"
+          icon={<Truck />}
           value={rs(Math.abs(supplierBalance))}
           hint={supplierBalance >= 0 ? 'We owe them' : 'They owe us'}
           tone={supplierBalance > 0 ? 'bad' : 'good'}
           onClick={supplier ? () => navigate(`/suppliers/${supplier.id}`) : undefined}
         />
-        <StatTile label="Scooters" value={liveUnits.length} hint={`${liveUnits.filter((u) => u.status === 'in_stock').length} still in stock`} />
+        <StatTile label="Scooters" icon={<Bike />} value={liveUnits.length} hint={`${liveUnits.filter((u) => u.status === 'in_stock').length} still in stock`} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -310,6 +312,7 @@ function PaySupplierDialog({
   accountsReady: boolean;
 }) {
   const { accounts, paySupplier, derived } = useShowroom();
+  const withWarnings = useWithWarnings();
   const [splits, setSplits] = useState<PaymentSplit[]>([]);
   const [note, setNote] = useState('');
   const [date, setDate] = useState(todayStr());
@@ -318,7 +321,8 @@ function PaySupplierDialog({
   if (open !== lastOpen) {
     setLastOpen(open);
     if (open) {
-      setSplits([defaultSplit(accounts, Math.round(suggested))]);
+      // Starts at 0: staff type what is paid, or press "Fill" for the full amount.
+      setSplits([defaultSplit(accounts, 0)]);
       setNote('');
       setDate(todayStr());
     }
@@ -327,7 +331,10 @@ function PaySupplierDialog({
   const submit = async () => {
     setBusy(true);
     try {
-      const p = await paySupplier({ supplierId: invoice.supplierId, splits, purchaseInvoiceId: invoice.id, note: note || `Payment for ${invoice.number}`, date });
+      const p = await withWarnings((confirmed) =>
+        paySupplier({ supplierId: invoice.supplierId, splits, purchaseInvoiceId: invoice.id, note: note || `Payment for ${invoice.number}`, date, confirmed })
+      );
+      if (!p) return;
       toast.success(`Voucher ${p.receiptNo} saved: ${rs(p.amount)}`);
       onOpenChange(false);
     } catch (err) {
@@ -347,7 +354,7 @@ function PaySupplierDialog({
           </DialogDescription>
         </DialogHeader>
         {!accountsReady && <p className="text-sm text-destructive">Add a cash or bank account in Settings first.</p>}
-        <PaymentSplitsEditor value={splits} onChange={setSplits} target={suggested || undefined} />
+        <PaymentSplitsEditor value={splits} onChange={setSplits} target={suggested || undefined} moneyOut />
         <div className="grid gap-3 sm:grid-cols-[160px_1fr]">
           <Field label="Date">
             <Input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />

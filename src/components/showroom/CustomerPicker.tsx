@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
 import { WALK_IN_CUSTOMER_ID } from '@/data/defaults';
 import { cmpName, formatCnic, rs } from '@/lib/showroom/format';
 import { cn } from '@/lib/utils';
@@ -32,6 +33,7 @@ export function CustomerFormDialog({
   initialName?: string;
 }) {
   const { saveCustomer } = useShowroom();
+  const withWarnings = useWithWarnings();
   const { can } = useAuth();
   const [form, setForm] = useState<Partial<Customer>>({});
   const [saved, setSaved] = useState<Customer | null>(null);
@@ -59,7 +61,8 @@ export function CustomerFormDialog({
     }
     setBusy(true);
     try {
-      const c = await saveCustomer(form);
+      const c = await withWarnings((confirmed) => saveCustomer(form, { confirmed }));
+      if (!c) return;
       toast.success(customer ? 'Customer updated' : 'Customer added');
       onSaved?.(c);
       if (customer) onOpenChange(false);
@@ -230,7 +233,8 @@ export const CustomerPicker = memo(function CustomerPicker({
                   </CommandItem>
                 )}
                 {matches.map((c) => {
-                  const bal = derived.customerBalance.get(c.id) || 0;
+                  // Owed on delivered sales, or free credit: a booking advance is held for the booking.
+                  const bal = (derived.customerBalance.get(c.id) || 0) + (derived.bookingAdvance.get(c.id) || 0);
                   return (
                     <CommandItem
                       key={c.id}

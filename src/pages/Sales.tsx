@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { CalendarClock, Plus, ReceiptText, Search, Wallet } from 'lucide-react';
+import { CalendarClock, HandCoins, Plus, ReceiptText, Search, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ALL_BRANCHES, BranchSelect, EmptyState, Page, PageHeader, SaleStatusBadge, StatTile, inBranch } from '@/components/showroom/common';
+import { ALL_BRANCHES, Avatar, BranchSelect, EmptyState, Page, PageHeader, SaleStatusBadge, StatTile, inBranch } from '@/components/showroom/common';
 import { useShowroom } from '@/contexts/useShowroom';
 import { useAuth } from '@/contexts/useAuth';
 import { PAYMENT_MODE_LABEL, isDelivered, revenueDate, daysOf } from '@/lib/showroom/derive';
@@ -155,8 +155,8 @@ export default function Sales() {
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile label={`Sales ${periodLabel}`} value={rs(summary.value)} hint={`${summary.count} sale${summary.count === 1 ? '' : 's'}`} icon={<ReceiptText className="h-4 w-4" />} />
         <StatTile label={`Money received ${periodLabel}`} value={rs(summary.received)} tone="good" icon={<Wallet className="h-4 w-4" />} />
-        <StatTile label="Customers still owe" value={rs(summary.outstanding)} tone={summary.outstanding > 0 ? 'bad' : undefined} onClick={() => setTab('due')} />
-        <StatTile label="Bookings waiting" value={summary.bookings} hint={rs(summary.bookingValue)} tone="warn" onClick={() => setTab('booked')} />
+        <StatTile label="Customers still owe" icon={<HandCoins />} value={rs(summary.outstanding)} tone={summary.outstanding > 0 ? 'bad' : undefined} onClick={() => setTab('due')} />
+        <StatTile label="Bookings waiting" icon={<CalendarClock />} value={summary.bookings} hint={rs(summary.bookingValue)} tone="warn" onClick={() => setTab('booked')} />
       </div>
 
       <div className="mb-3 flex flex-wrap items-end gap-2">
@@ -217,7 +217,7 @@ export default function Sales() {
       </div>
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="mb-3">
-        <TabsList className="flex h-auto flex-wrap">
+        <TabsList className="h-auto max-w-full flex-wrap">
           <TabsTrigger value="all">All</TabsTrigger>
           <TabsTrigger value="booked">Bookings</TabsTrigger>
           <TabsTrigger value="due">Money due</TabsTrigger>
@@ -264,8 +264,13 @@ export default function Sales() {
                   return (
                     <TableRow key={s.id} className="cursor-pointer" onClick={() => navigate(`/sales/${s.id}`)}>
                       <TableCell>
-                        <div className="font-semibold">{c?.name || '-'}</div>
-                        {c?.phone && <div className="text-sm text-muted-foreground">{c.phone}</div>}
+                        <div className="flex items-center gap-3">
+                          <Avatar name={c?.name || '-'} />
+                          <div className="min-w-0">
+                            <div className="font-semibold">{c?.name || '-'}</div>
+                            {c?.phone && <div className="text-[13px] text-muted-foreground">{c.phone}</div>}
+                          </div>
+                        </div>
                       </TableCell>
                       <TableCell>
                         {m ? (

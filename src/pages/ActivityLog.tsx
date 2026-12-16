@@ -1,11 +1,10 @@
 import { Fragment, useDeferredValue, useState } from 'react';
 import { ChevronDown, ChevronRight, History, Search } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { EmptyState, Page, PageHeader } from '@/components/showroom/common';
+import { Avatar, EmptyState, Page, PageHeader, Pill } from '@/components/showroom/common';
 import { DateRangeFilter } from '@/components/showroom/expenses/DateRangeFilter';
 import { rangeFor, type DateRange } from '@/components/showroom/expenses/dateRange';
 import { auditFacets, auditPage, useAudit } from '@/data/auditLog';
@@ -34,16 +33,16 @@ const ENTITY_LABEL: Record<string, string> = {
   settings: 'Settings',
 };
 
-const ACTION_TONE: Record<string, string> = {
-  create: 'border-success/30 bg-success/15 text-success',
-  update: 'border-primary/30 bg-primary/10 text-primary',
-  delete: 'border-destructive/30 bg-destructive/10 text-destructive',
-  reverse: 'border-destructive/30 bg-destructive/10 text-destructive',
-  cancel: 'border-destructive/30 bg-destructive/10 text-destructive',
-  return: 'border-warning/30 bg-warning/15 text-warning',
-  deliver: 'border-primary/30 bg-primary/10 text-primary',
-  import: 'border-primary/30 bg-primary/10 text-primary',
-  adjust: 'border-warning/30 bg-warning/15 text-warning',
+const ACTION_TONE: Record<string, 'good' | 'primary' | 'bad' | 'warn'> = {
+  create: 'good',
+  update: 'primary',
+  delete: 'bad',
+  reverse: 'bad',
+  cancel: 'bad',
+  return: 'warn',
+  deliver: 'primary',
+  import: 'primary',
+  adjust: 'warn',
 };
 
 const SKIP_FIELDS = new Set(['updatedAt', 'createdAt', 'id']);
@@ -171,7 +170,7 @@ export default function ActivityLog() {
         )
       ) : (
         <>
-          <div className="overflow-x-auto rounded-lg border bg-card">
+          <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -189,13 +188,28 @@ export default function ActivityLog() {
                   return (
                     <Fragment key={e.id}>
                       <TableRow className="cursor-pointer" onClick={() => setOpen(expanded ? null : e.id)}>
-                        <TableCell>{expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</TableCell>
-                        <TableCell className="whitespace-nowrap text-sm">{fmtDateTime(e.at)}</TableCell>
-                        <TableCell className="whitespace-nowrap">{e.userName}</TableCell>
+                        <TableCell className="text-muted-foreground">{expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {(() => {
+                            const [day, time] = fmtDateTime(e.at).split(', ');
+                            return (
+                              <>
+                                <div className="font-medium">{day}</div>
+                                <div className="text-[13px] text-muted-foreground">{time}</div>
+                              </>
+                            );
+                          })()}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex items-center gap-2.5">
+                            <Avatar name={e.userName || '-'} className="h-8 w-8 text-[12px]" />
+                            <span className="font-medium">{e.userName}</span>
+                          </div>
+                        </TableCell>
                         <TableCell>
-                          <Badge variant="outline" className={cn('capitalize', ACTION_TONE[e.action])}>
+                          <Pill tone={ACTION_TONE[e.action] || 'muted'} className="capitalize">
                             {e.action}
-                          </Badge>
+                          </Pill>
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-muted-foreground">{ENTITY_LABEL[e.entity] || e.entity}</TableCell>
                         <TableCell className="min-w-[260px]">{e.summary}</TableCell>

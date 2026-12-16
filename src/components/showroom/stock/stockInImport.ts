@@ -2,7 +2,7 @@
  * Stock-in grid helpers: blank rows, the Excel template and the Excel import check.
  * The import reports every problem and adds nothing until the file is clean (spec: "Excel import").
  */
-import { cellList, cellNum, cellText, downloadXlsx, readTable } from '@/lib/showroom/excel';
+import { LOST_DIGITS, cellList, cellNum, cellText, downloadXlsx, lostDigits, readTable } from '@/lib/showroom/excel';
 import { normSerial, todayStr } from '@/lib/showroom/format';
 import type { ScooterModel, ScooterUnit } from '@/types/showroom';
 
@@ -106,7 +106,8 @@ export async function downloadStockInTemplate(models: ScooterModel[]) {
     : ['Brand Model', 'MTR0001', 'CHS0001', 'BAT0001', '', '', '', 'Black', new Date().getFullYear(), 0, ''];
   const modelSheet = [['Model (copy into the Model column)', 'Batteries per scooter', 'Colours', 'Usual cost', 'Sale price'], ...models.map((x) => [`${x.brand} ${x.name}`, x.batteriesPerScooter, x.colors.join(', '), x.defaultPurchasePrice || '', x.salePrice])];
   await downloadXlsx(`stock-in-template-${todayStr()}`, [
-    { name: 'Stock-in', rows: [HEADERS, sample], widths: [24, 18, 20, 26, 18, 18, 12, 12, 8, 12, 12] },
+    // Motor, chassis, battery, controller, charger and key numbers are Text columns, so Excel keeps them exactly as typed.
+    { name: 'Stock-in', rows: [HEADERS, sample], widths: [24, 18, 20, 26, 18, 18, 12, 12, 8, 12, 12], textColumns: [1, 2, 3, 4, 5, 6], blankRows: 500 },
     { name: 'Models', rows: modelSheet, widths: [32, 20, 36, 14, 14] },
   ]);
 }
@@ -165,6 +166,10 @@ export async function importStockInFile(
 
     const motor = normSerial(cellText(r.motorNo));
     const chassis = normSerial(cellText(r.chassisNo));
+    // A long number Excel stored as a number has already lost its last digits.
+    for (const [label, cell] of [['motor number', r.motorNo], ['chassis number', r.chassisNo], ['battery serial', r.batterySerials], ['controller serial', r.controllerSerial], ['charger serial', r.chargerSerial]] as const) {
+      if (lostDigits(cell)) errors.push(`${at}: ${label}: ${LOST_DIGITS}`);
+    }
     if (!motor) errors.push(`${at}: motor number missing.`);
     if (!chassis) errors.push(`${at}: chassis number missing.`);
     if (motor && existingMotor.has(motor)) errors.push(`${at}: motor number ${motor} already exists in stock records.`);

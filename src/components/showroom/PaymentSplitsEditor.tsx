@@ -5,6 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useShowroom } from '@/contexts/useShowroom';
 import { PAYMENT_METHOD_LABEL } from '@/lib/showroom/derive';
 import { round2, rs } from '@/lib/showroom/format';
+import { outByAccount } from '@/lib/showroom/validation';
 import { cn } from '@/lib/utils';
 import type { Account, PaymentMethod, PaymentSplit } from '@/types/showroom';
 import { NumberInput } from './common';
@@ -32,7 +33,8 @@ export const splitsTotal = (splits: PaymentSplit[]) => round2(splits.reduce((t, 
  * How the money was paid. One tap picks the method (cash, bank transfer, JazzCash, Easypaisa,
  * cheque) and the matching account is chosen by itself; the account list only shows when there is
  * a real choice. A second method can be added for a payment split between two (e.g. cash + bank).
- * `target` shows what is expected and offers to fill it in.
+ * `target` shows what is expected and offers to fill it in. `moneyOut` (money paid out) warns while
+ * typing when an account does not have that much.
  */
 export function PaymentSplitsEditor({
   value,
@@ -40,14 +42,24 @@ export function PaymentSplitsEditor({
   target,
   disabled,
   compact,
+  moneyOut,
 }: {
   value: PaymentSplit[];
   onChange: (v: PaymentSplit[]) => void;
   target?: number;
   disabled?: boolean;
   compact?: boolean;
+  moneyOut?: boolean;
 }) {
-  const { accounts } = useShowroom();
+  const { accounts, derived } = useShowroom();
+  const short = moneyOut
+    ? [...outByAccount(value)]
+        .map(([id, amount]) => {
+          const now = derived.accountBalance.get(id) || 0;
+          return { id, name: derived.accountById.get(id)?.name || 'Account', now, after: round2(now - amount) };
+        })
+        .filter((x) => x.after < -0.5)
+    : [];
   const total = splitsTotal(value);
   const diff = target === undefined ? 0 : round2(target - total);
   const multi = value.length > 1;
@@ -134,6 +146,12 @@ export function PaymentSplitsEditor({
         );
       })}
 
+      {short.map((x) => (
+        <p key={x.id} className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm font-medium text-destructive">
+          {x.name} has {rs(x.now)}. This leaves {rs(x.after)}, below zero.
+        </p>
+      ))}
+
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
         <Button
           type="button"
@@ -151,7 +169,19 @@ export function PaymentSplitsEditor({
               Total: <b className="tabular-nums">{rs(total)}</b>
             </span>
           )}
-          {target !== undefined && Math.abs(diff) > 0.009 && (
+          {/* Nothing typed yet: show the full amount and offer to fill it in, without a "less than" warning. */}
+          {target !== undefined && target > 0.009 && total < 0.009 ? (
+            <>
+              <span className="text-muted-foreground">
+                Full amount <b className="tabular-nums text-foreground">{rs(target)}</b>
+              </span>
+              {value.length > 0 && (
+                <Button type="button" variant="outline" size="sm" className="h-8" disabled={disabled} onClick={() => update(0, { amount: round2(target) })}>
+                  Fill {rs(target)}
+                </Button>
+              )}
+            </>
+          ) : target !== undefined && Math.abs(diff) > 0.009 && (
             <>
               <span className={cn('font-medium tabular-nums', diff > 0 ? 'text-warning' : 'text-destructive')}>
                 {diff > 0 ? `${rs(diff)} less than ${rs(target)}` : `${rs(-diff)} more than ${rs(target)}`}

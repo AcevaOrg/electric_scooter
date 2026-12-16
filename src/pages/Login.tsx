@@ -26,10 +26,6 @@ import { cn } from '@/lib/utils';
 import { clearLoginFailures, loginPauseLeft, noteLoginFailure } from '@/lib/loginThrottle';
 
 const LOCAL_MODE = !import.meta.env.VITE_SUPABASE_URL;
-const PROJECT_REF = String(import.meta.env.VITE_SUPABASE_URL || '')
-  .replace('https://', '')
-  .replace('http://', '')
-  .split('.')[0];
 
 /** Shows, before signing in, whether the app reaches its Supabase project and the database is set up. */
 function ConnectionStatus() {
@@ -60,7 +56,6 @@ function ConnectionStatus() {
       <p className={cn('flex items-center justify-center gap-2 text-[12.5px] font-medium', view.tone)}>
         <span className={cn('h-2 w-2 rounded-full', view.dot)} /> {view.text}
       </p>
-      <p className="mt-0.5 font-mono text-xs text-muted-foreground">Project: {PROJECT_REF}</p>
     </div>
   );
 }

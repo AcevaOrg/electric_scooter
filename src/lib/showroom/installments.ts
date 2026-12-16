@@ -104,11 +104,19 @@ export function openSalesOf(customerId: string, d: Derived): Sale[] {
     .sort((a, b) => cmpText(revenueDate(a), revenueDate(b)) || cmpText(a.createdAt, b.createdAt));
 }
 
+/** Open bookings of a customer with something still to pay, oldest first. */
+export function openBookingsOf(customerId: string, d: Derived): Sale[] {
+  return (d.salesByCustomer.get(customerId) || [])
+    .filter((s) => s.status === 'booked' && (d.saleFin.get(s.id)?.balance || 0) > 0.5)
+    .sort((a, b) => cmpText(a.date, b.date) || cmpText(a.createdAt, b.createdAt));
+}
+
 /**
- * How a receipt is applied: to the given sale (or the customer's open sales, oldest first).
- * Within a sale, any non-installment balance (e.g. an unpaid part of the down payment) is paid
- * first, then installments oldest first; a part-paid installment keeps its remainder.
- * Whatever is left over becomes customer credit.
+ * How a receipt is applied: to the given sale, or else to the customer's open sales oldest first
+ * and then to their open bookings (money handed over while a booking is open is for that booking,
+ * not loose credit). Within a sale, any non-installment balance (e.g. an unpaid part of the down
+ * payment) is paid first, then installments oldest first; a part-paid installment keeps its
+ * remainder. Whatever is left over becomes customer credit.
  */
 export function allocateReceipt(args: {
   amount: number;
@@ -121,7 +129,7 @@ export function allocateReceipt(args: {
   const allocations: PaymentAllocation[] = [];
   const sales = args.saleId
     ? [d.saleById.get(args.saleId)].filter((s): s is Sale => !!s)
-    : openSalesOf(args.customerId, d);
+    : [...openSalesOf(args.customerId, d), ...openBookingsOf(args.customerId, d)];
 
   for (const sale of sales) {
     if (left <= 0) break;

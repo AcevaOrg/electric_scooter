@@ -392,7 +392,7 @@ export function derive(data: ShowroomData, today = todayStr()): Derived {
   }
   for (const inv of purchases) {
     if (inv.status !== 'posted') continue;
-    push({
+     push({
       id: `${inv.id}:pi`, date: inv.date, branchId: inv.branchId, book: 'supplier', ownerId: inv.supplierId,
       debit: 0, credit: inv.total, source: 'purchase', sourceId: inv.id, ref: inv.number,
       description: `Purchase invoice${inv.supplierInvoiceNo ? ` ${inv.supplierInvoiceNo}` : ''}`,

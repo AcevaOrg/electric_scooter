@@ -38,6 +38,7 @@ import type {
   Role,
   Sale,
   SaleLine,
+  WarrantyTerm,
   ScooterModel,
   ScooterUnit,
   ShowroomData,
@@ -50,9 +51,26 @@ import type {
 } from '@/types/showroom';
 import { customerCredit, nextDocNumber, type Derived } from '@/lib/showroom/derive';
 import { allocateReceipt, previewPlan } from '@/lib/showroom/installments';
-import { dayOf, dayToIso, newId, normSerial, nowIso, round2, todayStr } from '@/lib/showroom/format';
+import { dayOf, dayToIso, newId, normSerial, nowIso, round2, rs, todayStr } from '@/lib/showroom/format';
+import {
+  accountWarnings,
+  checkCustomer,
+  checkModel,
+  checkPart,
+  checkUnitPrice,
+  customerReceiptWarnings,
+  normPhone,
+  outByAccount,
+  phoneError,
+  SCOOTER_PRICE_CHECK,
+  registrationErrors,
+  supplierPaymentWarnings,
+  supplierRefundWarnings,
+  warnUnlessConfirmed,
+} from '@/lib/showroom/validation';
 import { permissionsFor } from '@/lib/showroom/permissions';
 import { claimCoverage, deliveredSaleOf, partCoverage } from '@/lib/showroom/warranty';
+import { cleanTerms } from '@/lib/showroom/warrantyTerms';
 import { WALK_IN_CUSTOMER_ID, walkInCustomer } from './defaults';
 
 export interface Change<T extends TableName = TableName> {
@@ -80,6 +98,10 @@ export interface ActionCtx {
 const EPS = 0.5;
 /** A sale price more than this many times the list price is taken as a typing or scanning slip. */
 const PRICE_SLIP_FACTOR = 5;
+/** A scooter cost above this on a supplier bill is almost always a slip (an extra zero). */
+const SCOOTER_COST_CHECK = SCOOTER_PRICE_CHECK;
+/** An expense above this is almost always a slip (an extra zero). */
+const EXPENSE_CHECK = 5_000_000;
 
 function fail(message: string): never {
   throw new Error(message);
@@ -176,19 +198,27 @@ export function createActions(ctx: ActionCtx) {
     return m ? `${m.brand} ${m.name}` : 'Scooter';
   };
 
+  /** Refuses the errors of a check and asks about its warnings (see validation.ts). */
+  const enforce = (chk: { errors: string[]; warnings: string[] }, confirmed: boolean | undefined) => {
+    if (chk.errors.length) fail(chk.errors.slice(0, 6).join('\n'));
+    warnUnlessConfirmed(chk.warnings, confirmed);
+  };
+
+  const notFuture = (day: string | undefined) => {
+    if (day && day.slice(0, 10) > todayStr()) fail('The date cannot be in the future.');
+  };
+
   // ------------------------------------------------------------------
   // Master data
   // ------------------------------------------------------------------
 
-  async function saveModel(input: Partial<ScooterModel>): Promise<ScooterModel> {
+  async function saveModel(input: Partial<ScooterModel>, opts: { confirmed?: boolean } = {}): Promise<ScooterModel> {
     need(can().editMasterData, 'change scooter models');
     const brand = input.brand?.trim();
     const name = input.name?.trim();
     if (!brand) fail('Brand is required.');
     if (!name) fail('Model name is required.');
     const existing = input.id ? ctx.derived().modelById.get(input.id) : undefined;
-    // An empty price box reads as 0: never save a model that would sell for nothing.
-    if (!(Number(input.salePrice ?? existing?.salePrice ?? 0) > 0)) fail('Enter the sale price of this model.');
     const dup = live(ctx.data().models).find(
       (m) => m.id !== input.id && m.brand.toLowerCase() === brand.toLowerCase() && m.name.toLowerCase() === name.toLowerCase()
     );
@@ -206,6 +236,9 @@ export function createActions(ctx: ActionCtx) {
       isActive: input.isActive ?? existing?.isActive ?? true,
       createdAt: existing?.createdAt,
     }) as ScooterModel;
+    // Impossible specs (a 15 W motor, a 1567 V battery) and a Rs 0 price are refused; a price
+    // below the purchase price or with an extra zero is asked about.
+    enforce(checkModel(row), opts.confirmed);
     await ctx.commit([
       { table: 'models', row },
       audit(existing ? 'update' : 'create', 'models', row.id, `${existing ? 'Updated' : 'Added'} model ${brand} ${name}`, existing, row),
@@ -222,7 +255,7 @@ export function createActions(ctx: ActionCtx) {
     await ctx.commit([{ table: 'models', row }, audit('delete', 'models', id, `Deleted model ${m.brand} ${m.name}`, m)]);
   }
 
-  async function updateUnit(id: string, patch: Partial<ScooterUnit>) {
+  async function updateUnit(id: string, patch: Partial<ScooterUnit>, opts: { confirmed?: boolean } = {}) {
     need(can().editUnit, 'edit scooter details');
     const u = ctx.derived().unitById.get(id);
     if (!u) fail('Scooter not found.');
@@ -245,19 +278,26 @@ export function createActions(ctx: ActionCtx) {
     // Cost can be corrected only while the scooter is unsold (profit of a sold scooter is history).
     if (patch.purchaseCost !== undefined && patch.purchaseCost !== u.purchaseCost) {
       if (u.status !== 'in_stock') fail('Cost can only be changed while the scooter is in stock.');
+      if (!(patch.purchaseCost >= 0)) fail('Cost cannot be below zero.');
       allowed.purchaseCost = round2(patch.purchaseCost);
     }
+    const yearNow = new Date().getFullYear();
+    if (allowed.year !== u.year && (!allowed.year || allowed.year < 2000 || allowed.year > yearNow + 1)) fail(`Manufacturing year must be between 2000 and ${yearNow + 1}.`);
     const row = stamp({ ...u, ...allowed }) as ScooterUnit;
+    // The price only matters while the scooter can still be sold.
+    if (row.status === 'in_stock' || row.status === 'booked') {
+      const cost = round2((row.purchaseCost || 0) + (row.extraCost || 0) + (ctx.derived().engine.linked.get(id) || 0));
+      enforce(checkUnitPrice(row, cost), opts.confirmed);
+    }
     await ctx.commit([{ table: 'units', row }, audit('update', 'units', id, `Edited scooter ${row.chassisNo}`, u, row)]);
     return row;
   }
 
-  async function savePart(input: Partial<Part>): Promise<Part> {
+  async function savePart(input: Partial<Part>, opts: { confirmed?: boolean } = {}): Promise<Part> {
     need(can().editMasterData, 'change parts');
     const name = input.name?.trim();
     if (!name) fail('Part name is required.');
     const existing = input.id ? ctx.derived().partById.get(input.id) : undefined;
-    if (!(Number(input.salePrice ?? existing?.salePrice ?? 0) > 0)) fail('Enter the sale price of this part.');
     const sku = (input.sku ?? existing?.sku ?? '').trim().toUpperCase() || `P-${Date.now().toString(36).toUpperCase()}`;
     const barcode = (input.barcode ?? existing?.barcode ?? '').trim() || undefined;
     const parts = live(ctx.data().parts).filter((p) => p.id !== input.id);
@@ -278,6 +318,8 @@ export function createActions(ctx: ActionCtx) {
       isActive: input.isActive ?? existing?.isActive ?? true,
       createdAt: existing?.createdAt,
     }) as Part;
+    // A Rs 0 price is refused; a price below cost or a Helmet filed under Charger is asked about.
+    enforce(checkPart(row, ctx.settings().partCategories || []), opts.confirmed);
     await ctx.commit([
       { table: 'parts', row },
       audit(existing ? 'update' : 'create', 'parts', row.id, `${existing ? 'Updated' : 'Added'} part ${name}`, existing, row),
@@ -315,7 +357,7 @@ export function createActions(ctx: ActionCtx) {
     ]);
   }
 
-  async function saveCustomer(input: Partial<Customer>): Promise<Customer> {
+  async function saveCustomer(input: Partial<Customer>, opts: { confirmed?: boolean } = {}): Promise<Customer> {
     const name = input.name?.trim();
     if (!name) fail('Customer name is required.');
     const existing = input.id ? ctx.derived().customerById.get(input.id) : undefined;
@@ -339,6 +381,11 @@ export function createActions(ctx: ActionCtx) {
       isActive: input.isActive ?? existing?.isActive ?? true,
       createdAt: existing?.createdAt,
     }) as Customer;
+    // A phone that cannot be a phone is refused; a phone already saved for another customer is
+    // asked about (usually the same person added twice). An unchanged phone is not asked again.
+    const chk = checkCustomer(row, live(ctx.data().customers));
+    if (existing && normPhone(existing.phone) === normPhone(row.phone)) chk.warnings = [];
+    enforce(chk, opts.confirmed);
     await ctx.commit([
       { table: 'customers', row },
       audit(existing ? 'update' : 'create', 'customers', row.id, `${existing ? 'Updated' : 'Added'} customer ${name}`, existing, row),
@@ -360,6 +407,8 @@ export function createActions(ctx: ActionCtx) {
     need(can().purchase, 'manage suppliers');
     const name = input.name?.trim();
     if (!name) fail('Supplier name is required.');
+    const phoneProblem = phoneError(input.phone);
+    if (phoneProblem) fail(phoneProblem);
     const existing = input.id ? ctx.derived().supplierById.get(input.id) : undefined;
     const row = stamp({
       ...(existing || {}),
@@ -474,6 +523,8 @@ export function createActions(ctx: ActionCtx) {
     /** How extra costs are spread over the scooters: by cost (default) or equally. */
     spread?: 'value' | 'equal';
     payNow?: { splits: PaymentSplit[]; note?: string };
+    /** The user saw the warnings (price below cost, paying more than the bill ...) and said save anyway. */
+    confirmed?: boolean;
   }
 
   /** Checks a stock-in before saving. Returns every problem found (empty = OK). */
@@ -482,6 +533,8 @@ export function createActions(ctx: ActionCtx) {
     const d = ctx.derived();
     if (!d.supplierById.has(input.supplierId)) errors.push('Choose a supplier.');
     if (!input.date) errors.push('Enter the invoice date.');
+    else if (input.date > todayStr()) errors.push('The invoice date cannot be in the future.');
+    if (input.dueDate && input.date && input.dueDate < input.date) errors.push('The due date is before the invoice date.');
     if (!input.lines.length) errors.push('Add at least one line.');
     const seenMotor = new Map<string, string>();
     const seenChassis = new Map<string, string>();
@@ -521,6 +574,7 @@ export function createActions(ctx: ActionCtx) {
         }
         if (!u.color?.trim()) errors.push(`${rn}: colour missing.`);
         if (!u.year || u.year < 2000 || u.year > new Date().getFullYear() + 1) errors.push(`${rn}: manufacturing year missing or wrong.`);
+        if (!(Number(u.salePrice ?? model.salePrice) > 0)) errors.push(`${rn}: sale price missing (Rs 0). Set it here or on the model.`);
       });
     });
     const extra = round2(input.extraCosts.reduce((t, x) => t + (Number(x.amount) || 0), 0));
@@ -656,6 +710,43 @@ export function createActions(ctx: ActionCtx) {
         });
       }
     }
+    // Unusual values are asked about before anything is saved.
+    const warnings: string[] = [];
+    const belowCost = new Map<string, { n: number; price: number; cost: number }>();
+    for (const c of changes) {
+      if (c.table !== 'units') continue;
+      const u = c.row as ScooterUnit;
+      const cost = round2(u.purchaseCost + u.extraCost);
+      if (cost > 0 && u.salePrice < cost - EPS) {
+        const g = belowCost.get(u.modelId) || { n: 0, price: u.salePrice, cost };
+        belowCost.set(u.modelId, { n: g.n + 1, price: Math.min(g.price, u.salePrice), cost: Math.max(g.cost, cost) });
+      }
+    }
+    for (const [modelId, g] of belowCost) {
+      warnings.push(`${g.n} x ${modelLabel(modelId)} would be priced ${rs(g.price)}, less than the cost of ${rs(g.cost)} each. Change the sale price on the model or on each scooter.`);
+    }
+    for (const l of input.lines) {
+      if (l.kind === 'model') {
+        if (l.unitCost > SCOOTER_COST_CHECK) warnings.push(`${modelLabel(l.modelId)} costs ${rs(l.unitCost)} each. Check for an extra zero.`);
+        else if (!(l.unitCost > 0)) warnings.push(`${modelLabel(l.modelId)} has a cost of Rs 0. Enter the price on the supplier's bill.`);
+      } else {
+        const part = d.partById.get(l.partId!);
+        if (part && l.unitCost > 0 && part.salePrice < l.unitCost - EPS) {
+          warnings.push(`${part.name} costs ${rs(l.unitCost)} but sells for ${rs(part.salePrice)}. Change its sale price after saving if this is right.`);
+        }
+      }
+    }
+    const paidNow = changes.filter((c) => c.table === 'payments').reduce((t, c) => t + (c.row as Payment).amount, 0);
+    if (paidNow > invoice.total + EPS) {
+      warnings.push(`Paying ${rs(paidNow)} now is more than this bill of ${rs(invoice.total)}. The extra ${rs(paidNow - invoice.total)} becomes an advance with the supplier.`);
+    }
+    const out = outByAccount(input.payNow ? cleanSplits(input.payNow.splits, d.accountById) : []);
+    if (invoice.extraCostsAccountId && invoice.extraCostsPaidTo === 'separately' && extraTotal > 0) {
+      out.set(invoice.extraCostsAccountId, round2((out.get(invoice.extraCostsAccountId) || 0) + extraTotal));
+    }
+    warnings.push(...accountWarnings(d, out));
+    warnUnlessConfirmed(warnings, input.confirmed);
+
     const scooterCount = lines.filter((l) => l.kind === 'model').reduce((t, l) => t + l.qty, 0);
     changes.push(
       audit('create', 'purchase_invoices', invoiceId, `Stock-in ${invoice.number}: ${scooterCount} scooter(s), total ${invoice.total}`, undefined, {
@@ -770,6 +861,8 @@ export function createActions(ctx: ActionCtx) {
     unitId?: string;
     unitPrice?: number;
     unitDiscount?: number;
+    /** Warranty for the scooter on this sale. Left out: the model's terms. Only an admin can change it. */
+    unitWarranty?: WarrantyTerm[];
     bookingModelId?: string;
     bookingColor?: string;
     parts: Array<{ partId: string; qty: number; price: number; discount?: number }>;
@@ -784,6 +877,18 @@ export function createActions(ctx: ActionCtx) {
     payment: { splits: PaymentSplit[]; note?: string };
     useCredit?: number;
     notes?: string;
+    /** The user saw the warnings (selling below cost) and said save anyway. */
+    confirmed?: boolean;
+  }
+
+  /** A sale whose scooter and parts go for less than they cost. */
+  function belowCostWarnings(lines: SaleLine[], overallDiscount: number): string[] {
+    const goods = lines.filter((l) => (l.kind === 'unit' && l.unitId) || l.kind === 'part');
+    const cost = round2(goods.reduce((t, l) => t + (l.cost || 0), 0));
+    if (cost <= 0) return [];
+    const net = round2(goods.reduce((t, l) => t + l.price * l.qty - (l.discount || 0), 0) - (overallDiscount || 0));
+    if (net >= cost - EPS) return [];
+    return [`This sells for ${rs(net)} (after discount), which is ${rs(cost - net)} less than what it cost the showroom (${rs(cost)}).`];
   }
 
   interface SaleResult {
@@ -792,7 +897,7 @@ export function createActions(ctx: ActionCtx) {
   }
 
   /** Builds the lines and totals of a sale. Shared by the sale screen preview and createSale. */
-  function buildSaleLines(input: Pick<NewSaleInput, 'unitId' | 'unitPrice' | 'unitDiscount' | 'bookingModelId' | 'bookingColor' | 'parts' | 'freeItems' | 'charges' | 'registration'>) {
+  function buildSaleLines(input: Pick<NewSaleInput, 'unitId' | 'unitPrice' | 'unitDiscount' | 'unitWarranty' | 'bookingModelId' | 'bookingColor' | 'parts' | 'freeItems' | 'charges' | 'registration'>) {
     const d = ctx.derived();
     const lines: SaleLine[] = [];
     if (input.unitId) {
@@ -809,6 +914,7 @@ export function createActions(ctx: ActionCtx) {
         price: round2(input.unitPrice ?? u.salePrice),
         discount: round2(input.unitDiscount || 0),
         cost,
+        warranty: cleanTerms(input.unitWarranty ?? d.modelById.get(u.modelId)?.warranty),
       });
     } else if (input.bookingModelId) {
       const m = d.modelById.get(input.bookingModelId);
@@ -822,6 +928,7 @@ export function createActions(ctx: ActionCtx) {
         price: round2(input.unitPrice ?? m.salePrice),
         discount: round2(input.unitDiscount || 0),
         cost: 0,
+        warranty: cleanTerms(input.unitWarranty ?? m.warranty),
       });
     }
     for (const p of input.parts) {
@@ -1006,6 +1113,8 @@ export function createActions(ctx: ActionCtx) {
       unitId: unit?.id,
       unitPrice: input.unitPrice,
       unitDiscount: input.unitDiscount,
+      // Only the admin may give a different warranty from the model's.
+      unitWarranty: can().manageSettings ? input.unitWarranty : undefined,
       bookingModelId: unit ? undefined : input.bookingModelId,
       bookingColor: input.bookingColor,
       parts: input.parts,
@@ -1097,6 +1206,9 @@ export function createActions(ctx: ActionCtx) {
     }
     if (isBooking && paidNow + tradeInValue + credit <= 0) fail('Take a booking advance (token).');
     if (isBooking && paidNow > dueAfterTradeIn + EPS) fail('Advance is more than the price.');
+    if (input.date) notFuture(input.date);
+    if (input.paymentMode === 'partial' && input.promisedDate && input.promisedDate < dayOf(saleDate)) fail('The promised date is before the sale date.');
+    warnUnlessConfirmed(belowCostWarnings(lines, input.discount), input.confirmed);
 
     let registration: Registration | undefined;
     if (input.registration && (input.registration.registrationFee > 0 || input.registration.plateCharge > 0)) {
@@ -1234,6 +1346,8 @@ export function createActions(ctx: ActionCtx) {
       promisedDate?: string;
       payment: { splits: PaymentSplit[]; note?: string };
       registration?: { registrationFee: number; plateCharge: number };
+      /** The user saw the warnings (selling below cost) and said save anyway. */
+      confirmed?: boolean;
     }
   ): Promise<SaleResult> {
     need(can().sell, 'deliver bookings');
@@ -1258,7 +1372,15 @@ export function createActions(ctx: ActionCtx) {
     const cost = d.unitCost.get(unit.id)?.total ?? unit.purchaseCost;
     let lines = sale.lines.map((l) =>
       l.id === unitLine.id
-        ? { ...l, unitId: unit.id, modelId: unit.modelId, description: `${modelLabel(unit.modelId)} - ${unit.color}${unit.condition === 'used' ? ' (used)' : ''}`, cost }
+        ? {
+            ...l,
+            unitId: unit.id,
+            modelId: unit.modelId,
+            description: `${modelLabel(unit.modelId)} - ${unit.color}${unit.condition === 'used' ? ' (used)' : ''}`,
+            cost,
+            // Bookings saved before warranty copies were kept get the model's terms now.
+            warranty: l.warranty ?? cleanTerms(d.modelById.get(unit.modelId)?.warranty),
+          }
         : l
     );
     let registration: Registration | undefined;
@@ -1298,6 +1420,7 @@ export function createActions(ctx: ActionCtx) {
     if (input.paymentMode === 'full' && Math.abs(paidNow - Math.max(0, due)) > EPS) fail(`Full payment: take exactly ${Math.max(0, due)} (received ${paidNow}).`);
     if (input.paymentMode === 'partial' && paidNow > due + EPS) fail('Payment is more than the amount due. Use full payment.');
     if (input.paymentMode === 'installment' && Math.abs(paidNow - plan!.downPayment) > EPS) fail(`Take the down payment of ${plan!.downPayment} now.`);
+    warnUnlessConfirmed(belowCostWarnings(lines, overall), input.confirmed);
 
     const deliveredAt = now();
     const updated = stamp({
@@ -1346,7 +1469,7 @@ export function createActions(ctx: ActionCtx) {
     return { sale: updated, receipts };
   }
 
-  async function cancelBooking(saleId: string, input: { forfeit: number; reason?: string; refund?: { splits: PaymentSplit[] } }) {
+  async function cancelBooking(saleId: string, input: { forfeit: number; reason?: string; refund?: { splits: PaymentSplit[] }; confirmed?: boolean }) {
     need(can().cancelBooking, 'cancel bookings');
     const d = ctx.derived();
     const sale = d.saleById.get(saleId);
@@ -1357,6 +1480,7 @@ export function createActions(ctx: ActionCtx) {
     const splits = cleanSplits(input.refund?.splits, d.accountById);
     const refund = sumSplits(splits);
     if (refund > round2(fin.paid - forfeit) + EPS) fail(`Refund can be at most ${round2(fin.paid - forfeit)}.`);
+    warnUnlessConfirmed(accountWarnings(d, outByAccount(splits)), input.confirmed);
     const a = ctx.actor();
     const changes: Change[] = [];
     const updated = stamp({ ...sale, status: 'cancelled' as const, cancelInfo: { date: now(), reason: input.reason?.trim(), forfeit, userId: a.userId, userName: a.userName } }) as Sale;
@@ -1387,7 +1511,7 @@ export function createActions(ctx: ActionCtx) {
   }
 
   /** Sale return: scooter back in stock; what was paid is refunded or kept as credit, minus a deduction. */
-  async function returnSale(saleId: string, input: { deduction: number; reason?: string; refund?: { splits: PaymentSplit[] } }) {
+  async function returnSale(saleId: string, input: { deduction: number; reason?: string; refund?: { splits: PaymentSplit[] }; confirmed?: boolean }) {
     need(can().returnSale, 'take sale returns');
     const d = ctx.derived();
     const sale = d.saleById.get(saleId);
@@ -1403,6 +1527,7 @@ export function createActions(ctx: ActionCtx) {
     );
     const creditAfter = balanceAfter < 0 ? -balanceAfter : 0;
     if (refund > creditAfter + EPS) fail(`Refund can be at most ${round2(creditAfter)} (what the customer has paid minus deduction and other dues).`);
+    warnUnlessConfirmed(accountWarnings(d, outByAccount(splits)), input.confirmed);
     const a = ctx.actor();
     const changes: Change[] = [];
     const updated = stamp({ ...sale, status: 'returned' as const, returnInfo: { date: now(), reason: input.reason?.trim(), deduction, userId: a.userId, userName: a.userName } }) as Sale;
@@ -1437,7 +1562,7 @@ export function createActions(ctx: ActionCtx) {
   }
 
   /** Receipt from a customer: for one sale, or applied to their open sales oldest first. */
-  async function receiveCustomerPayment(input: { customerId: string; saleId?: string; splits: PaymentSplit[]; note?: string; date?: string }): Promise<Payment> {
+  async function receiveCustomerPayment(input: { customerId: string; saleId?: string; splits: PaymentSplit[]; note?: string; date?: string; confirmed?: boolean }): Promise<Payment> {
     need(can().receivePayments, 'receive payments');
     const d = ctx.derived();
     if (!d.customerById.has(input.customerId)) fail('Customer not found.');
@@ -1447,6 +1572,9 @@ export function createActions(ctx: ActionCtx) {
     const sale = input.saleId ? d.saleById.get(input.saleId) : undefined;
     if (input.saleId && !sale) fail('Sale not found.');
     if (sale && (sale.status === 'returned' || sale.status === 'cancelled')) fail('This sale is closed.');
+    notFuture(input.date);
+    // More than everything still to pay is usually a typing slip (an extra zero).
+    warnUnlessConfirmed(customerReceiptWarnings(d, { customerId: input.customerId, saleId: input.saleId, amount }), input.confirmed);
     const { allocations } = allocateReceipt({ amount, customerId: input.customerId, saleId: input.saleId, derived: d });
     const kind: PaymentKind = sale
       ? sale.status === 'booked'
@@ -1488,7 +1616,7 @@ export function createActions(ctx: ActionCtx) {
     return p;
   }
 
-  async function refundCustomer(input: { customerId: string; splits: PaymentSplit[]; note?: string }): Promise<Payment> {
+  async function refundCustomer(input: { customerId: string; splits: PaymentSplit[]; note?: string; confirmed?: boolean }): Promise<Payment> {
     need(can().refund, 'refund customers');
     const d = ctx.derived();
     const splits = cleanSplits(input.splits, d.accountById);
@@ -1496,6 +1624,7 @@ export function createActions(ctx: ActionCtx) {
     if (amount <= 0) fail('Enter the refund amount.');
     const credit = customerCredit(d, input.customerId);
     if (amount > credit + EPS) fail(`The customer has only ${credit} credit.`);
+    warnUnlessConfirmed(accountWarnings(d, outByAccount(splits)), input.confirmed);
     const p = receipt({
       receiptNo: numbers.voucher(),
       direction: 'out',
@@ -1510,13 +1639,29 @@ export function createActions(ctx: ActionCtx) {
     return p;
   }
 
-  async function paySupplier(input: { supplierId: string; splits: PaymentSplit[]; purchaseInvoiceId?: string; note?: string; date?: string }): Promise<Payment> {
+  async function paySupplier(input: {
+    supplierId: string;
+    splits: PaymentSplit[];
+    purchaseInvoiceId?: string;
+    note?: string;
+    date?: string;
+    /** The user saw the warnings (more than the bill, account below zero) and said save anyway. */
+    confirmed?: boolean;
+  }): Promise<Payment> {
     need(can().purchase, 'pay suppliers');
     const d = ctx.derived();
     if (!d.supplierById.has(input.supplierId)) fail('Supplier not found.');
     const splits = cleanSplits(input.splits, d.accountById);
     const amount = sumSplits(splits);
     if (amount <= 0) fail('Enter the amount paid.');
+    notFuture(input.date);
+    if (input.purchaseInvoiceId) {
+      const inv = d.purchaseById.get(input.purchaseInvoiceId);
+      if (!inv || inv.supplierId !== input.supplierId) fail('That bill is not from this supplier.');
+      if (inv.status !== 'posted') fail(`Bill ${inv.number} is cancelled.`);
+    }
+    // A payment far above the bill (Rs 27,500,000 against Rs 825,000) is asked about, never saved silently.
+    warnUnlessConfirmed(supplierPaymentWarnings(d, { supplierId: input.supplierId, amount, purchaseInvoiceId: input.purchaseInvoiceId, splits }), input.confirmed);
     const p = receipt({
       receiptNo: numbers.voucher(),
       date: input.date ? dayToIso(input.date) : now(),
@@ -1533,12 +1678,14 @@ export function createActions(ctx: ActionCtx) {
     return p;
   }
 
-  async function receiveSupplierRefund(input: { supplierId: string; splits: PaymentSplit[]; note?: string }): Promise<Payment> {
+  async function receiveSupplierRefund(input: { supplierId: string; splits: PaymentSplit[]; note?: string; confirmed?: boolean }): Promise<Payment> {
     need(can().purchase, 'record supplier refunds');
     const d = ctx.derived();
+    if (!d.supplierById.has(input.supplierId)) fail('Supplier not found.');
     const splits = cleanSplits(input.splits, d.accountById);
     const amount = sumSplits(splits);
     if (amount <= 0) fail('Enter the amount received.');
+    warnUnlessConfirmed(supplierRefundWarnings(d, { supplierId: input.supplierId, amount }), input.confirmed);
     const p = receipt({
       receiptNo: numbers.receipt(),
       direction: 'in',
@@ -1554,7 +1701,7 @@ export function createActions(ctx: ActionCtx) {
   }
 
   /** Undoes a receipt with a reversal entry. The original is never changed. */
-  async function reversePayment(paymentId: string, reason: string): Promise<Payment> {
+  async function reversePayment(paymentId: string, reason: string, opts: { confirmed?: boolean } = {}): Promise<Payment> {
     need(can().reversePayment, 'reverse receipts');
     const d = ctx.derived();
     const p = d.paymentById.get(paymentId);
@@ -1563,6 +1710,8 @@ export function createActions(ctx: ActionCtx) {
     if (d.reversedIds.has(p.id)) fail('This receipt is already reversed.');
     if (p.kind === 'trade_in') fail('A trade-in is undone by returning the sale.');
     if (!reason.trim()) fail('Give a reason for the reversal.');
+    // Undoing money that came in takes it back out of the account it went into.
+    if (p.direction === 'in') warnUnlessConfirmed(accountWarnings(d, outByAccount(p.splits)), opts.confirmed);
     const a = ctx.actor();
     const rev = stamp({
       ...p,
@@ -1596,7 +1745,7 @@ export function createActions(ctx: ActionCtx) {
   // Expenses
   // ------------------------------------------------------------------
 
-  async function saveExpense(input: Partial<Expense>): Promise<Expense> {
+  async function saveExpense(input: Partial<Expense>, opts: { confirmed?: boolean } = {}): Promise<Expense> {
     const existing = input.id ? ctx.data().expenses.find((e) => e.id === input.id && !e.isDeleted) : undefined;
     if (existing) need(can().editExpense, 'edit expenses');
     else need(can().addExpense, 'add expenses');
@@ -1607,6 +1756,17 @@ export function createActions(ctx: ActionCtx) {
     const accountId = input.accountId ?? existing?.accountId;
     if (!accountId || !ctx.derived().accountById.has(accountId)) fail('Choose where the money was paid from.');
     if (input.unitId && !ctx.derived().unitById.has(input.unitId)) fail('Scooter not found.');
+    notFuture(input.date);
+    // Asked about: an amount with an extra zero, or one the account does not have. Editing an
+    // expense gives its old amount back to its account first; an edit that takes no more money
+    // out is not asked about again.
+    const warnings: string[] = [];
+    if (amount > EXPENSE_CHECK) warnings.push(`An expense of ${rs(amount)} is very large. Check for an extra zero.`);
+    if (!existing || existing.accountId !== accountId || amount > existing.amount + EPS) {
+      const back = existing ? new Map([[existing.accountId, existing.amount]]) : undefined;
+      warnings.push(...accountWarnings(ctx.derived(), new Map([[accountId, amount]]), back));
+    }
+    warnUnlessConfirmed(warnings, opts.confirmed);
     const a = ctx.actor();
     const row = stamp({
       ...(existing || {}),
@@ -1668,7 +1828,7 @@ export function createActions(ctx: ActionCtx) {
   }
 
   /** Posts this month's entry of a recurring expense (the reminder is only a reminder until then). */
-  async function postRecurringExpense(id: string, input: { amount: number; accountId: string; date?: string }) {
+  async function postRecurringExpense(id: string, input: { amount: number; accountId: string; date?: string; confirmed?: boolean }) {
     const r = ctx.data().recurring_expenses.find((x) => x.id === id && !x.isDeleted);
     if (!r) fail('Not found.');
     const month = (input.date || todayStr()).slice(0, 7);
@@ -1679,7 +1839,7 @@ export function createActions(ctx: ActionCtx) {
       date: input.date || todayStr(),
       note: r.note || `${r.category} for ${month}`,
       branchId: r.branchId,
-    });
+    }, { confirmed: input.confirmed });
     await ctx.commit([{ table: 'recurring_expenses', row: stamp({ ...r, lastPostedMonth: month }) as RecurringExpense }]);
     return expense;
   }
@@ -1692,12 +1852,18 @@ export function createActions(ctx: ActionCtx) {
     const r = ctx.data().registrations.find((x) => x.id === id && !x.isDeleted);
     if (!r) fail('Registration not found.');
     const next: Registration = { ...r, ...patch };
+    next.registrationNo = next.registrationNo?.trim() || undefined;
+    next.plateNo = next.plateNo?.trim().toUpperCase() || undefined;
     const today = todayStr();
     if (patch.status && patch.status !== r.status) {
       if (patch.status === 'applied' && !next.appliedDate) next.appliedDate = today;
       if (patch.status === 'received' && !next.receivedDate) next.receivedDate = today;
       if (patch.status === 'handed' && !next.handedDate) next.handedDate = today;
     }
+    // Received or handed over needs the scooter, the registration number and the plate; handed
+    // over also needs the scooter itself delivered. A move back (to Pending) is always allowed.
+    const problems = registrationErrors(next, ctx.derived(), ctx.data().registrations);
+    if (problems.length) fail(problems.join('\n'));
     const row = stamp(next) as Registration;
     await ctx.commit([{ table: 'registrations', row }, audit('update', 'registrations', id, `Registration ${r.status} -> ${row.status}`, r, row)]);
     return row;
@@ -1865,8 +2031,17 @@ export function createActions(ctx: ActionCtx) {
   // Excel import (go-live data)
   // ------------------------------------------------------------------
 
+  /** Import rows are checked with the same rules as the forms; the screen shows them per row first. */
+  const refuseImport = (problems: string[]) => {
+    if (problems.length) fail(problems.slice(0, 6).join('\n') + (problems.length > 6 ? `\n... and ${problems.length - 6} more` : ''));
+  };
+
   async function importCustomers(rows: Array<Pick<Customer, 'name' | 'phone' | 'cnic' | 'address' | 'fatherName' | 'openingBalance'>>) {
     need(can().importData, 'import data');
+    refuseImport(rows.flatMap((r, i) => {
+      const e = phoneError(r.phone);
+      return e ? [`Row ${i + 1} (${r.name}): ${e}`] : [];
+    }));
     const changes: Change[] = rows.map((r) => ({
       table: 'customers' as const,
       row: stamp({ ...r, name: r.name.trim(), phone: (r.phone || '').trim(), openingBalance: round2(r.openingBalance || 0), branchId: ctx.branchId(), isActive: true }) as Customer,
@@ -1889,6 +2064,7 @@ export function createActions(ctx: ActionCtx) {
 
   async function importModels(rows: Array<Partial<ScooterModel>>) {
     need(can().importData, 'import data');
+    refuseImport(rows.flatMap((r, i) => checkModel({ batteriesPerScooter: 1, ...r }).errors.map((e) => `Row ${i + 1}: ${e}`)));
     const changes: Change[] = rows.map((r) => ({
       table: 'models' as const,
       row: stamp({ batteriesPerScooter: 1, warranty: [], colors: [], salePrice: 0, category: 'Scooter', ...r, isActive: true }) as ScooterModel,
@@ -1904,6 +2080,10 @@ export function createActions(ctx: ActionCtx) {
   ) {
     need(can().importData, 'import data');
     const d = ctx.derived();
+    refuseImport(rows.flatMap((r, i) => {
+      const price = r.salePrice ?? d.modelById.get(r.modelId)?.salePrice ?? 0;
+      return checkUnitPrice({ chassisNo: normSerial(r.chassisNo), salePrice: price }, r.cost).errors.map((e) => `Row ${i + 1}: ${e}`);
+    }));
     const changes: Change[] = rows.map((r) => {
       const model = d.modelById.get(r.modelId);
       return {
@@ -1935,6 +2115,7 @@ export function createActions(ctx: ActionCtx) {
 
   async function importParts(rows: Array<Pick<Part, 'name' | 'sku' | 'barcode' | 'category' | 'unitCost' | 'salePrice' | 'minQty' | 'openingQty'>>) {
     need(can().importData, 'import data');
+    refuseImport(rows.flatMap((r, i) => checkPart(r).errors.map((e) => `Row ${i + 1}: ${e}`)));
     const changes: Change[] = rows.map((r) => ({
       table: 'parts' as const,
       row: stamp({ ...r, sku: r.sku.trim().toUpperCase(), isActive: true }) as Part,

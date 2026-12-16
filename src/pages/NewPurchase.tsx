@@ -1,19 +1,19 @@
-import { useMemo, useRef, useState, type ClipboardEvent } from 'react';
+import { useMemo, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Bike, ChevronDown, Download, Eye, FileSpreadsheet, Package, Plus, Printer, QrCode, Trash2, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bike, Download, Eye, FileSpreadsheet, Package, Plus, Printer, QrCode, Trash2, Wrench } from 'lucide-react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useShowroom } from '@/contexts/useShowroom';
-import { Field, NumberInput, Page, PageHeader } from '@/components/showroom/common';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
+import { Field, IconChip, NumberInput, Page, PageHeader } from '@/components/showroom/common';
 import { PaymentSplitsEditor, defaultSplit } from '@/components/showroom/PaymentSplitsEditor';
 import { usePrintCtx } from '@/components/showroom/printing';
 import { ModelFormDialog } from '@/components/showroom/stock/ModelFormDialog';
@@ -43,6 +43,7 @@ export default function NewPurchase() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { data, derived, accounts, settings, createPurchase, validatePurchase, fresh } = useShowroom();
+  const withWarnings = useWithWarnings();
   const { ctx } = usePrintCtx();
 
   const [supplierId, setSupplierId] = useState(params.get('supplier') || '');
@@ -172,6 +173,10 @@ export default function NewPurchase() {
     const cols = gridColumns(Math.max(1, m?.batteriesPerScooter || 1));
     const start = cols.indexOf(col);
     const pasted = text.replace(/\r/g, '').replace(/\n$/, '').split('\n').map((r) => r.split('\t'));
+    // A long number Excel shows as "1.23457E+14" is copied that way: the real digits are gone.
+    if (pasted.some((cells) => cells.some((c) => /^\s*\d+(\.\d+)?E\+\d+\s*$/i.test(c)))) {
+      toast.error('Some numbers were copied from Excel as "1.23E+14". In Excel, set those columns to Text, type the numbers again, then copy.', { duration: 10000 });
+    }
     updateLine(line.key, (l) => {
       if (l.kind !== 'model') return l;
       const rows = [...l.rows];
@@ -280,7 +285,8 @@ export default function NewPurchase() {
     }
     setBusy(true);
     try {
-      const inv = await createPurchase(input);
+      const inv = await withWarnings((confirmed) => createPurchase({ ...input, confirmed }));
+      if (!inv) return;
       toast.success(`Stock ${inv.number} saved: ${scooterCount} scooter(s) added`);
       setDone(inv);
     } catch (err) {
@@ -396,24 +402,15 @@ export default function NewPurchase() {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
           <CardTitle className="text-lg">2. What came in</CardTitle>
           <div className="flex flex-wrap gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost">
-                  <FileSpreadsheet className="h-4 w-4" /> From Excel <ChevronDown className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-64">
-                <DropdownMenuItem onSelect={() => fileRef.current?.click()}>
-                  <FileSpreadsheet className="mr-2 h-4 w-4" /> Import scooters from an Excel file
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void downloadStockInTemplate(models)}>
-                  <Download className="mr-2 h-4 w-4" /> Download the Excel template
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
             <input ref={fileRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={(e) => void onImport(e.target.files?.[0])} />
             {lines.length > 0 && (
               <>
+                <Button variant="ghost" className="text-muted-foreground" onClick={() => void downloadStockInTemplate(models)}>
+                  <Download className="h-4 w-4" /> Template
+                </Button>
+                <Button variant="outline" onClick={() => fileRef.current?.click()}>
+                  <FileSpreadsheet className="h-4 w-4" /> Import Excel
+                </Button>
                 <Button variant="outline" onClick={() => addPartLine()}>
                   <Wrench className="h-4 w-4" /> Add parts
                 </Button>
@@ -426,13 +423,47 @@ export default function NewPurchase() {
         </CardHeader>
         <CardContent className="space-y-4">
           {lines.length === 0 && (
-            <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed p-8 text-center">
-              <div className="flex flex-wrap justify-center gap-3">
-                <Button size="lg" onClick={() => addModelLine()}>
-                  <Bike className="h-5 w-5" /> Add scooters
+            // Three ways to fill the bill: type the scooters, bring them all from Excel, or add parts.
+            <div className="grid gap-3 md:grid-cols-3">
+              <div className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/[0.03] p-5">
+                <IconChip className="h-11 w-11 rounded-xl">
+                  <Bike />
+                </IconChip>
+                <div>
+                  <p className="text-[15.5px] font-semibold">Type the scooters</p>
+                  <p className="mt-0.5 text-[13.5px] text-muted-foreground">Choose the model, then each chassis, motor and battery number.</p>
+                </div>
+                <Button className="mt-auto" onClick={() => addModelLine()}>
+                  <Bike className="h-4 w-4" /> Add scooters
                 </Button>
-                <Button size="lg" variant="outline" onClick={() => addPartLine()}>
-                  <Wrench className="h-5 w-5" /> Add parts
+              </div>
+              <div className="flex flex-col gap-3 rounded-xl border bg-card p-5">
+                <IconChip tone="good" className="h-11 w-11 rounded-xl">
+                  <FileSpreadsheet />
+                </IconChip>
+                <div>
+                  <p className="text-[15.5px] font-semibold">Import from Excel</p>
+                  <p className="mt-0.5 text-[13.5px] text-muted-foreground">Fill every scooter at once from the Excel template.</p>
+                </div>
+                <div className="mt-auto flex flex-wrap gap-2">
+                  <Button variant="outline" className="flex-1" onClick={() => fileRef.current?.click()}>
+                    <FileSpreadsheet className="h-4 w-4" /> Choose file
+                  </Button>
+                  <Button variant="ghost" className="text-muted-foreground" onClick={() => void downloadStockInTemplate(models)}>
+                    <Download className="h-4 w-4" /> Template
+                  </Button>
+                </div>
+              </div>
+              <div className="flex flex-col gap-3 rounded-xl border bg-card p-5">
+                <IconChip tone="warn" className="h-11 w-11 rounded-xl">
+                  <Wrench />
+                </IconChip>
+                <div>
+                  <p className="text-[15.5px] font-semibold">Add parts</p>
+                  <p className="mt-0.5 text-[13.5px] text-muted-foreground">Chargers, tyres, helmets and other parts.</p>
+                </div>
+                <Button variant="outline" className="mt-auto" onClick={() => addPartLine()}>
+                  <Wrench className="h-4 w-4" /> Add parts
                 </Button>
               </div>
             </div>
@@ -601,12 +632,12 @@ export default function NewPurchase() {
                 checked={payNow}
                 onCheckedChange={(v) => {
                   setPayNow(!!v);
-                  if (v && !splits.length) setSplits([defaultSplit(accounts, invoiceTotal)]);
+                  if (v && !splits.length) setSplits([defaultSplit(accounts, 0)]);
                 }}
               />
               Pay the supplier now
             </label>
-            {payNow && <PaymentSplitsEditor value={splits} onChange={setSplits} target={invoiceTotal} compact />}
+            {payNow && <PaymentSplitsEditor value={splits} onChange={setSplits} target={invoiceTotal} compact moneyOut />}
             <Button className="h-14 w-full text-[17px] font-bold" onClick={() => void save()} disabled={busy || !lines.length}>
               Save {scooterCount ? `${scooterCount} scooter${scooterCount === 1 ? '' : 's'}` : 'stock'}
             </Button>
@@ -719,11 +750,13 @@ function ScooterLineCard({
   const batteries = Math.max(1, model?.batteriesPerScooter || 1, ...line.rows.map((r) => r.batterySerials.length));
   const colourList = model?.colors.length ? model.colors : colours;
   const cell = 'h-9 text-sm md:text-sm';
-  const serial = cn(cell, 'font-mono uppercase');
+  const serial = cn(cell, 'font-mono uppercase placeholder:font-sans placeholder:normal-case');
   const thisYear = new Date().getFullYear();
   const anyShare = line.rows.some((r) => (shares.get(r.key) || 0) > 0);
   // Controller, charger and key numbers are optional: their columns show on request or once filled.
   const showOptional = moreNumbers || line.rows.some((r) => r.controllerSerial || r.chargerSerial || r.keyNo);
+  // Serial numbers get the most room; colour, year and price stay narrow.
+  const cols = `repeat(${2 + batteries}, minmax(0, 1.25fr)) minmax(0, 1fr) 84px minmax(0, 1fr)`;
 
   return (
     <div className="rounded-lg border">
@@ -760,142 +793,123 @@ function ScooterLineCard({
         </Button>
       </div>
       {line.rows.length > 0 && (
-        <div className="overflow-x-auto p-2">
-          <table className={cn('w-full text-sm', showOptional ? 'min-w-[1040px]' : 'min-w-[760px]')}>
-            <thead>
-              <tr className="text-left text-muted-foreground">
-                <th className="w-8 px-1 py-1">#</th>
-                <th className="px-1 py-1">Motor no. *</th>
-                <th className="px-1 py-1">Chassis no. *</th>
-                {Array.from({ length: batteries }, (_, i) => (
-                  <th key={i} className="px-1 py-1">
-                    Battery {batteries > 1 ? i + 1 : ''} *
-                  </th>
-                ))}
-                {showOptional && (
-                  <>
-                    <th className="px-1 py-1">Controller</th>
-                    <th className="px-1 py-1">Charger</th>
-                    <th className="w-20 px-1 py-1">Key</th>
-                  </>
-                )}
-                <th className="w-32 px-1 py-1">Colour *</th>
-                <th className="w-20 px-1 py-1">Year *</th>
-                <th className="w-28 px-1 py-1">Sale price</th>
-                {anyShare && <th className="w-24 px-1 py-1 text-right">Extra cost</th>}
-                <th className="w-8" />
-              </tr>
-            </thead>
-            <tbody>
-              {line.rows.map((r, i) => (
-                <tr key={r.key}>
-                  <td className="px-1 py-0.5 text-muted-foreground">{i + 1}</td>
-                  <td className="px-1 py-0.5">
-                    <Input
-                      className={cn(serial, dupMotor(r.motorNo) && 'border-destructive bg-destructive/10')}
-                      value={r.motorNo}
-                      onChange={(e) => onRow(i, { motorNo: e.target.value })}
-                      onPaste={(e) => onPaste(e, i, 'motorNo')}
-                      title={dupMotor(r.motorNo) ? 'Already exists or repeated' : undefined}
-                    />
-                  </td>
-                  <td className="px-1 py-0.5">
-                    <Input
-                      className={cn(serial, dupChassis(r.chassisNo) && 'border-destructive bg-destructive/10')}
-                      value={r.chassisNo}
-                      onChange={(e) => onRow(i, { chassisNo: e.target.value })}
-                      onPaste={(e) => onPaste(e, i, 'chassisNo')}
-                      title={dupChassis(r.chassisNo) ? 'Already exists or repeated' : undefined}
-                    />
-                  </td>
-                  {Array.from({ length: batteries }, (_, b) => (
-                    <td key={b} className="px-1 py-0.5">
-                      <Input
-                        className={serial}
-                        value={r.batterySerials[b] || ''}
-                        onChange={(e) => {
-                          const next = [...r.batterySerials];
-                          next[b] = e.target.value;
-                          onRow(i, { batterySerials: next });
-                        }}
-                        onPaste={(e) => onPaste(e, i, `battery${b}`)}
-                      />
-                    </td>
-                  ))}
-                  {showOptional && (
-                    <>
-                      <td className="px-1 py-0.5">
-                        <Input className={serial} value={r.controllerSerial} onChange={(e) => onRow(i, { controllerSerial: e.target.value })} onPaste={(e) => onPaste(e, i, 'controllerSerial')} />
-                      </td>
-                      <td className="px-1 py-0.5">
-                        <Input className={serial} value={r.chargerSerial} onChange={(e) => onRow(i, { chargerSerial: e.target.value })} onPaste={(e) => onPaste(e, i, 'chargerSerial')} />
-                      </td>
-                      <td className="px-1 py-0.5">
-                        <Input className={cell} value={r.keyNo} onChange={(e) => onRow(i, { keyNo: e.target.value })} onPaste={(e) => onPaste(e, i, 'keyNo')} />
-                      </td>
-                    </>
-                  )}
-                  <td className="px-1 py-0.5">
-                    {model?.colors.length ? (
-                      <Select value={r.color} onValueChange={(v) => onRow(i, { color: v })}>
-                        <SelectTrigger className={cn(cell, !r.color && 'border-warning')}>
-                          <SelectValue placeholder="Colour" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {colourList.map((c) => (
-                            <SelectItem key={c} value={c}>
-                              {c}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    ) : (
-                      <>
-                        <Input className={cell} list="stockin-colours" value={r.color} onChange={(e) => onRow(i, { color: e.target.value })} onPaste={(e) => onPaste(e, i, 'color')} />
-                      </>
-                    )}
-                  </td>
-                  <td className="px-1 py-0.5">
-                    <Input
-                      className={cn(cell, (r.year < 2000 || r.year > thisYear + 1) && 'border-destructive')}
-                      type="number"
-                      value={r.year || ''}
-                      onChange={(e) => onRow(i, { year: Number(e.target.value) })}
-                      onPaste={(e) => onPaste(e, i, 'year')}
-                    />
-                  </td>
-                  <td className="px-1 py-0.5">
-                    <Input
-                      className={cell}
-                      type="number"
-                      placeholder={model ? String(model.salePrice) : ''}
-                      value={r.salePrice ?? ''}
-                      onChange={(e) => onRow(i, { salePrice: e.target.value === '' ? undefined : Number(e.target.value) })}
-                      onPaste={(e) => onPaste(e, i, 'salePrice')}
-                    />
-                  </td>
-                  {anyShare && <td className="px-1 py-0.5 text-right tabular-nums text-muted-foreground">{rs(shares.get(r.key) || 0)}</td>}
-                  <td className="px-1 py-0.5">
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => onRemoveRow(i)} title="Remove row">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </td>
-                </tr>
+        <div className="space-y-2 p-3">
+          {/* A grid that shrinks to the card, so the page never needs a sideways scroll. Controller,
+              charger and key numbers go on a second line under each scooter instead of more columns. */}
+          <div className="hidden gap-2 px-1 text-[13px] font-medium text-muted-foreground lg:flex">
+            <span className="w-6 shrink-0">#</span>
+            <div className="grid min-w-0 flex-1 gap-2" style={{ gridTemplateColumns: cols }}>
+              <span>Motor no. *</span>
+              <span>Chassis no. *</span>
+              {Array.from({ length: batteries }, (_, b) => (
+                <span key={b}>Battery {batteries > 1 ? b + 1 : ''} *</span>
               ))}
-            </tbody>
-          </table>
+              <span>Colour *</span>
+              <span>Year *</span>
+              <span>Sale price</span>
+            </div>
+            <span className="w-8 shrink-0" />
+          </div>
+          {line.rows.map((r, i) => (
+            <div key={r.key} className="rounded-lg border bg-card p-2">
+              <div className="flex items-start gap-2">
+                <span className="flex h-9 w-6 shrink-0 items-center justify-center text-[13px] font-semibold text-muted-foreground">{i + 1}</span>
+                <div className="grid min-w-0 flex-1 grid-cols-2 gap-2 lg:[grid-template-columns:var(--cols)]" style={{ '--cols': cols } as CSSProperties}>
+                  <Input
+                    className={cn(serial, dupMotor(r.motorNo) && 'border-destructive bg-destructive/10')}
+                    placeholder="Motor no."
+                    value={r.motorNo}
+                    onChange={(e) => onRow(i, { motorNo: e.target.value })}
+                    onPaste={(e) => onPaste(e, i, 'motorNo')}
+                    title={dupMotor(r.motorNo) ? 'Already exists or repeated' : undefined}
+                  />
+                  <Input
+                    className={cn(serial, dupChassis(r.chassisNo) && 'border-destructive bg-destructive/10')}
+                    placeholder="Chassis no."
+                    value={r.chassisNo}
+                    onChange={(e) => onRow(i, { chassisNo: e.target.value })}
+                    onPaste={(e) => onPaste(e, i, 'chassisNo')}
+                    title={dupChassis(r.chassisNo) ? 'Already exists or repeated' : undefined}
+                  />
+                  {Array.from({ length: batteries }, (_, b) => (
+                    <Input
+                      key={b}
+                      className={serial}
+                      placeholder={`Battery${batteries > 1 ? ` ${b + 1}` : ''}`}
+                      value={r.batterySerials[b] || ''}
+                      onChange={(e) => {
+                        const next = [...r.batterySerials];
+                        next[b] = e.target.value;
+                        onRow(i, { batterySerials: next });
+                      }}
+                      onPaste={(e) => onPaste(e, i, `battery${b}`)}
+                    />
+                  ))}
+                  {model?.colors.length ? (
+                    <Select value={r.color} onValueChange={(v) => onRow(i, { color: v })}>
+                      <SelectTrigger className={cn(cell, !r.color && 'border-warning')}>
+                        <SelectValue placeholder="Colour" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {colourList.map((c) => (
+                          <SelectItem key={c} value={c}>
+                            {c}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input className={cell} list="stockin-colours" placeholder="Colour" value={r.color} onChange={(e) => onRow(i, { color: e.target.value })} onPaste={(e) => onPaste(e, i, 'color')} />
+                  )}
+                  <Input
+                    className={cn(cell, (r.year < 2000 || r.year > thisYear + 1) && 'border-destructive')}
+                    type="number"
+                    placeholder="Year"
+                    value={r.year || ''}
+                    onChange={(e) => onRow(i, { year: Number(e.target.value) })}
+                    onPaste={(e) => onPaste(e, i, 'year')}
+                  />
+                  <Input
+                    className={cell}
+                    type="number"
+                    placeholder={model ? String(model.salePrice) : 'Sale price'}
+                    value={r.salePrice ?? ''}
+                    onChange={(e) => onRow(i, { salePrice: e.target.value === '' ? undefined : Number(e.target.value) })}
+                    onPaste={(e) => onPaste(e, i, 'salePrice')}
+                  />
+                </div>
+                <Button variant="ghost" size="icon" className="h-9 w-8 shrink-0 text-muted-foreground hover:text-destructive" onClick={() => onRemoveRow(i)} title="Remove row">
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </div>
+              {(showOptional || (shares.get(r.key) || 0) > 0) && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 pl-8 pr-10">
+                  {showOptional && (
+                    <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-3">
+                      <Input className={serial} placeholder="Controller no." value={r.controllerSerial} onChange={(e) => onRow(i, { controllerSerial: e.target.value })} onPaste={(e) => onPaste(e, i, 'controllerSerial')} />
+                      <Input className={serial} placeholder="Charger no." value={r.chargerSerial} onChange={(e) => onRow(i, { chargerSerial: e.target.value })} onPaste={(e) => onPaste(e, i, 'chargerSerial')} />
+                      <Input className={cell} placeholder="Key no." value={r.keyNo} onChange={(e) => onRow(i, { keyNo: e.target.value })} onPaste={(e) => onPaste(e, i, 'keyNo')} />
+                    </div>
+                  )}
+                  {anyShare && (
+                    <span className="ml-auto whitespace-nowrap text-[13px] text-muted-foreground">
+                      Extra cost <span className="font-semibold text-foreground tabular-nums">{rs(shares.get(r.key) || 0)}</span>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
           <datalist id="stockin-colours">
             {colours.map((c) => (
               <option key={c} value={c} />
             ))}
           </datalist>
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-2">
-            {!line.rows.some((r) => r.controllerSerial || r.chargerSerial || r.keyNo) && (
-              <Button type="button" variant="link" size="sm" className="h-auto px-0" onClick={onMoreNumbers}>
-                {moreNumbers ? 'Hide controller, charger and key numbers' : '+ Controller, charger and key numbers'}
-              </Button>
-            )}
-          </div>
+          {!line.rows.some((r) => r.controllerSerial || r.chargerSerial || r.keyNo) && (
+            <Button type="button" variant="link" size="sm" className="h-auto px-1" onClick={onMoreNumbers}>
+              {moreNumbers ? 'Hide controller, charger and key numbers' : '+ Controller, charger and key numbers'}
+            </Button>
+          )}
         </div>
       )}
     </div>

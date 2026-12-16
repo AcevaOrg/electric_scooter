@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useShowroom } from '@/contexts/useShowroom';
+import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
 import { AttachmentsPanel } from '@/components/showroom/AttachmentsPanel';
 import { Field, NumberInput } from '@/components/showroom/common';
 import { UnitScanInput } from '@/components/showroom/UnitScanInput';
@@ -123,6 +124,7 @@ function CategorySelect({ value, onChange }: { value: string; onChange: (v: stri
 /** Add an expense (any role) or edit one (Admin). The receipt photo can be added once it is saved. */
 export function ExpenseFormDialog({ open, onOpenChange, expense }: { open: boolean; onOpenChange: (o: boolean) => void; expense?: Expense }) {
   const { saveExpense, accounts, derived } = useShowroom();
+  const withWarnings = useWithWarnings();
   const [form, setForm] = useState<Partial<Expense>>({});
   const [saved, setSaved] = useState<Expense | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,7 +143,8 @@ export function ExpenseFormDialog({ open, onOpenChange, expense }: { open: boole
   const submit = async () => {
     setBusy(true);
     try {
-      const e = await saveExpense({ ...form, method: methodForAccount(derived.accountById.get(form.accountId || '')) });
+      const e = await withWarnings((confirmed) => saveExpense({ ...form, method: methodForAccount(derived.accountById.get(form.accountId || '')) }, { confirmed }));
+      if (!e) return;
       toast.success(expense ? `Expense ${e.number} updated` : `Expense ${e.number} saved`);
       if (expense) onOpenChange(false);
       else setSaved(e);
@@ -291,6 +294,7 @@ export function RecurringFormDialog({
 /** Posts this month's entry of a recurring expense. */
 export function PostRecurringDialog({ item, onOpenChange }: { item: RecurringExpense | null; onOpenChange: (o: boolean) => void }) {
   const { postRecurringExpense, accounts } = useShowroom();
+  const withWarnings = useWithWarnings();
   const [amount, setAmount] = useState(0);
   const [accountId, setAccountId] = useState('');
   const [date, setDate] = useState(todayStr());
@@ -308,7 +312,8 @@ export function PostRecurringDialog({ item, onOpenChange }: { item: RecurringExp
     if (!item) return;
     setBusy(true);
     try {
-      const e = await postRecurringExpense(item.id, { amount, accountId, date });
+      const e = await withWarnings((confirmed) => postRecurringExpense(item.id, { amount, accountId, date, confirmed }));
+      if (!e) return;
       toast.success(`Posted as ${e.number}`);
       onOpenChange(false);
     } catch (err) {
