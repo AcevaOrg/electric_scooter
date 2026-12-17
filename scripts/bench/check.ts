@@ -252,16 +252,24 @@ function mutate(store: Store): Changes {
     case 6: {
       // New sale (or booking) with a plan and a first receipt, sometimes to a new customer.
       const customer = rand() < 0.3 ? { ...base('c', at), name: 'New', phone: '0300', openingBalance: rand() < 0.3 ? money() : 0, branchId: data.branches[0].id, isActive: true } : pick(data.customers);
+      // Often several scooters on the one sale (a customer buying two or three at once).
       const unit = pick(data.units);
-      const total = 150000 + int(0, 500) * 100;
+      const others = rand() < 0.4 ? Array.from({ length: int(1, 2) }, () => pick(data.units)).filter((u, k, all) => u.id !== unit.id && all.indexOf(u) === k) : [];
+      const scooterLines = [unit, ...others].map((u) => ({
+        id: id('l'), kind: 'unit' as const, unitId: rand() < 0.9 ? u.id : undefined, modelId: u.modelId, description: 'Scooter', qty: 1,
+        price: 150000 + int(0, 500) * 100, discount: rand() < 0.2 ? 5000 : 0, cost: 1,
+      }));
+      const subtotal = scooterLines.reduce((t, l) => t + l.price, 0);
+      const lineDiscount = scooterLines.reduce((t, l) => t + l.discount, 0);
+      const total = subtotal - lineDiscount;
       const sale: Sale = {
         ...base('s', at), number: nextDocNumber(d, 'sales', 'S-'), date: at, branchId: data.branches[0].id, customerId: customer.id,
         salespersonId: 'u1', salespersonName: 'Check', paymentMode: 'installment', status: rand() < 0.2 ? 'booked' : 'open',
         lines: [
-          { id: id('l'), kind: 'unit', unitId: rand() < 0.9 ? unit.id : undefined, modelId: unit.modelId, description: 'Scooter', qty: 1, price: total, discount: 0, cost: 1 },
+          ...scooterLines,
           { id: id('l'), kind: rand() < 0.5 ? 'part' : 'free', partId: pick(data.parts).id, description: 'Part', qty: int(1, 3), price: 0, discount: 0, cost: 1 },
         ],
-        subtotal: total, discount: 0, chargesTotal: 0, markupAmount: 0, total, tradeInValue: 0,
+        subtotal, discount: lineDiscount, chargesTotal: 0, markupAmount: 0, total, tradeInValue: 0,
       };
       const insts: Installment[] = Array.from({ length: int(0, 6) }, (_, k) => ({
         ...base('i', at), saleId: sale.id, customerId: customer.id, seq: k + 1,
@@ -270,7 +278,7 @@ function mutate(store: Store): Changes {
       const out: Changes = [];
       if (!d.customerById.has(customer.id)) out.push(['customers', [row(customer)]]);
       out.push(['sales', [row(sale)]], ['installments', insts.map(row)], ['payments', [row(receiptFor(data, d, sale, at, 20000, insts[0]))]]);
-      out.push(['units', [touch(unit, { status: 'sold_due', saleId: sale.id })]]);
+      out.push(['units', [unit, ...others].map((u) => touch(u, { status: 'sold_due', saleId: sale.id }))]);
       return out;
     }
     case 7: {

@@ -31,6 +31,7 @@ import { PAYMENT_MODE_LABEL, customerPosition, revenueDate } from '@/lib/showroo
 import { cmpText, fmtDate, fmtDateTime, rs } from '@/lib/showroom/format';
 import { openWhatsApp } from '@/lib/showroom/messaging';
 import { cn } from '@/lib/utils';
+import { saleScooters } from '@/lib/showroom/saleScooters';
 import type { Payment } from '@/types/showroom';
 
 export default function CustomerDetail() {
@@ -75,10 +76,10 @@ export default function CustomerDetail() {
 
   const scooterOf = (saleId: string) => {
     const s = derived.saleById.get(saleId);
-    const line = s?.lines.find((l) => l.kind === 'unit');
-    if (!line) return s?.lines.map((l) => l.description).slice(0, 2).join(', ') || '-';
-    const u = line.unitId ? derived.unitById.get(line.unitId) : undefined;
-    return `${line.description}${u ? ` · ${u.chassisNo}` : ''}`;
+    const list = saleScooters(s, derived);
+    if (!list.length) return s?.lines.map((l) => l.description).slice(0, 2).join(', ') || '-';
+    // Every scooter on the bill, each with its chassis number.
+    return list.map(({ line, unit }) => `${line.description}${unit ? ` · ${unit.chassisNo}` : ''}`).join(', ');
   };
 
   const appliedText = (p: Payment) =>
@@ -250,7 +251,7 @@ export default function CustomerDetail() {
                           <TableRow key={s.id} className="cursor-pointer" onClick={() => navigate(`/sales/${s.id}`)}>
                             <TableCell className="font-mono text-xs">{s.number}</TableCell>
                             <TableCell className="whitespace-nowrap">{fmtDate(revenueDate(s))}</TableCell>
-                            <TableCell className="max-w-[280px] truncate">{scooterOf(s.id)}</TableCell>
+                            <TableCell className="max-w-[320px] break-words">{scooterOf(s.id)}</TableCell>
                             <TableCell className="whitespace-nowrap text-xs">{PAYMENT_MODE_LABEL[s.paymentMode]}</TableCell>
                             <TableCell className="text-right tabular-nums">{rs(s.total)}</TableCell>
                             <TableCell className={cn('text-right tabular-nums', (fin?.balance || 0) > 0.5 && 'text-destructive')}>{rs(fin?.balance || 0)}</TableCell>

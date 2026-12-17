@@ -392,7 +392,7 @@ export function unitHistory(data: ShowroomData, d: Derived, unitId: string, toda
     payments: currentSale ? d.paymentsBySale.get(currentSale.id) || [] : [],
     linkedExpenses: live(data.expenses).filter((e) => e.unitId === unitId),
     warranty: warrantyLines(
-      currentSale ? currentSale.lines.find((l) => l.kind === 'unit')?.warranty ?? model?.warranty : model?.warranty,
+      currentSale ? currentSale.lines.find((l) => l.kind === 'unit' && l.unitId === unitId)?.warranty ?? model?.warranty : model?.warranty,
       delivered ? dayOf(currentSale.deliveredAt || currentSale.date) : undefined,
       today
     ),
@@ -424,8 +424,8 @@ export interface SaleListRow {
 export function salesList(data: ShowroomData, d: Derived, f: Filters): SaleListRow[] {
   return deliveredSales(data, f).map((s) => {
     const fin = d.saleFin.get(s.id);
-    const ul = s.lines.find((l) => l.kind === 'unit');
-    const u = ul?.unitId ? d.unitById.get(ul.unitId) : undefined;
+    const uls = s.lines.filter((l) => l.kind === 'unit');
+    const us = uls.map((l) => (l.unitId ? d.unitById.get(l.unitId) : undefined));
     return {
       saleId: s.id,
       number: s.number,
@@ -434,8 +434,8 @@ export function salesList(data: ShowroomData, d: Derived, f: Filters): SaleListR
       salesperson: s.salespersonName,
       mode: s.paymentMode,
       status: fin?.status || s.status,
-      model: ul ? modelName(d.modelById.get(ul.modelId || u?.modelId || '')) : '',
-      chassisNo: u?.chassisNo || '',
+      model: uls.map((l, i) => modelName(d.modelById.get(l.modelId || us[i]?.modelId || ''))).join(', '),
+      chassisNo: us.map((u) => u?.chassisNo || '').filter(Boolean).join(', '),
       items: s.lines.map((l) => l.description).join(', '),
       total: s.total,
       discount: s.discount,
@@ -466,33 +466,51 @@ export function salesRegister(data: ShowroomData, d: Derived, f: Filters & { gro
   for (const s of deliveredSales(data, f)) {
     const fin = d.saleFin.get(s.id);
     const unitLines = s.lines.filter((l) => l.kind === 'unit');
-    const keys: Array<[string, string]> =
-      f.groupBy === 'day'
-        ? [[dayOf(revenueDate(s)), dayOf(revenueDate(s))]]
-        : f.groupBy === 'salesperson'
-          ? [[s.salespersonId || s.salespersonName, s.salespersonName || '-']]
-          : unitLines.length
-            ? unitLines.map((l) => {
-                const mid = l.modelId || d.unitById.get(l.unitId || '')?.modelId || '';
-                return [mid, modelName(d.modelById.get(mid))] as [string, string];
-              })
-            : [['__parts__', 'Parts & accessories only']];
-    const [key, label] = keys[0];
-    let row = map.get(key);
-    if (!row) {
-      row = { key, label, count: 0, scooters: 0, value: 0, discount: 0, paid: 0, balance: 0, returned: 0 };
-      map.set(key, row);
+    let groups: Array<{ key: string; label: string; scooters: number; w: number }>;
+    if (f.groupBy === 'day') groups = [{ key: dayOf(revenueDate(s)), label: dayOf(revenueDate(s)), scooters: unitLines.length, w: 1 }];
+    else if (f.groupBy === 'salesperson') groups = [{ key: s.salespersonId || s.salespersonName, label: s.salespersonName || '-', scooters: unitLines.length, w: 1 }];
+    else if (!unitLines.length) groups = [{ key: '__parts__', label: 'Parts & accessories only', scooters: 0, w: 1 }];
+    else {
+      groups = [];
+      for (const l of unitLines) {
+        const mid = l.modelId || d.unitById.get(l.unitId || '')?.modelId || '';
+        let g = groups.find((x) => x.key === mid);
+        if (!g) groups.push((g = { key: mid, label: modelName(d.modelById.get(mid)), scooters: 0, w: 0 }));
+        g.scooters++;
+        g.w += Math.max(0, l.price * l.qty - (l.discount || 0));
+      }
+      const all = groups.reduce((t, g) => t + g.w, 0);
+      groups.forEach((g) => (g.w = all > 0 ? g.w / all : g.scooters / unitLines.length));
     }
-    if (s.status === 'returned') {
-      row.returned += 1;
-      continue;
-    }
-    row.count += 1;
-    row.scooters += unitLines.length;
-    row.value = round2(row.value + s.total);
-    row.discount = round2(row.discount + s.discount);
-    row.paid = round2(row.paid + (fin?.paid || 0));
-    row.balance = round2(row.balance + (fin?.balance || 0));
+    const part = (amount: number) => {
+      let given = 0;
+      return groups.map((g, i) => {
+        const x = i === groups.length - 1 ? round2(amount - given) : round2(amount * g.w);
+        given = round2(given + x);
+        return x;
+      });
+    };
+    const value = part(s.total);
+    const discount = part(s.discount);
+    const paid = part(fin?.paid || 0);
+    const balance = part(fin?.balance || 0);
+    groups.forEach((g, i) => {
+      let row = map.get(g.key);
+      if (!row) {
+        row = { key: g.key, label: g.label, count: 0, scooters: 0, value: 0, discount: 0, paid: 0, balance: 0, returned: 0 };
+        map.set(g.key, row);
+      }
+      if (s.status === 'returned') {
+        row.returned += 1;
+        return;
+      }
+      row.count += 1;
+      row.scooters += g.scooters;
+      row.value = round2(row.value + value[i]);
+      row.discount = round2(row.discount + discount[i]);
+      row.paid = round2(row.paid + paid[i]);
+      row.balance = round2(row.balance + balance[i]);
+    });
   }
   const rows = [...map.values()];
   if (f.groupBy === 'day') rows.sort((a, b) => a.key.localeCompare(b.key));

@@ -14,6 +14,7 @@ import { addPeriods } from '@/lib/showroom/installments';
 import { cmpText, fmtDate, parseDay, rs, todayStr } from '@/lib/showroom/format';
 import { printReport, type ReportColumn } from '@/lib/reportExport';
 import { cn } from '@/lib/utils';
+import { chassisText, saleScooters, scootersLabel } from '@/lib/showroom/saleScooters';
 import type { Customer, Installment, Sale } from '@/types/showroom';
 import { ShowMore } from '@/components/showroom/showMore';
 
@@ -106,12 +107,12 @@ export default function Installments() {
   const today = derived.today;
   const weekEnd = addDays(today, 7);
 
+  // One plan can cover several scooters bought together.
   const scooterOf = (sale: Sale) => {
-    const line = sale.lines.find((l) => l.kind === 'unit');
-    const u = line?.unitId ? derived.unitById.get(line.unitId) : undefined;
-    const m = derived.modelById.get(line?.modelId || u?.modelId || '');
-    const model = m ? `${m.brand} ${m.name}` : line?.description || 'scooter';
-    return { scooter: `${m ? `${m.brand} ${m.name}` : line?.description || '-'}${u ? ` · ${u.chassisNo}` : ''}`, model, chassis: u?.chassisNo || '' };
+    const list = saleScooters(sale, derived);
+    const model = scootersLabel(list) || 'scooter';
+    const chassis = chassisText(list);
+    return { scooter: `${scootersLabel(list) || '-'}${chassis ? ` · ${chassis}` : ''}`, model, chassis };
   };
 
   const open = useMemo<InstRow[]>(() => {

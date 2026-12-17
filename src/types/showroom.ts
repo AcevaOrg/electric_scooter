@@ -271,6 +271,10 @@ export interface SaleLine {
    * admin set for this sale). Missing on sales saved before copies were kept: the model's terms apply.
    */
   warranty?: WarrantyTerm[];
+  /** kind = unit, booked by model (no scooter yet): the colour the customer asked for. */
+  color?: string;
+  /** kind = unit: the registration and number plate made for this scooter on this sale. */
+  registrationId?: string;
 }
 
 export type PaymentMode = 'full' | 'partial' | 'installment' | 'booking';
@@ -343,7 +347,10 @@ export interface Sale extends BaseRow {
   total: number;
   tradeInId?: string;
   tradeInValue: number;
-  /** Booking for a model that was not in stock yet. */
+  /**
+   * Booking for a model that was not in stock yet (the first such scooter when several are booked;
+   * each scooter line has its own modelId and colour).
+   */
   bookingModelId?: string;
   bookingColor?: string;
   /** When a booking was handed over (it becomes a sale on delivery). ISO date-time. */
@@ -351,6 +358,7 @@ export interface Sale extends BaseRow {
   /** Partial payment: the date the customer promised to pay the rest. */
   promisedDate?: string;
   plan?: InstallmentPlan;
+  /** The (first) registration made with this sale. With several scooters each line names its own. */
   registrationId?: string;
   notes?: string;
   returnInfo?: SaleReturnInfo;

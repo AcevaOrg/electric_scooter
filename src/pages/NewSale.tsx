@@ -78,6 +78,18 @@ interface ChargeLine {
   description: string;
   amount: number;
 }
+/** One scooter on the sale being entered: a scooter in stock, or (bookings only) a model not in stock yet. */
+interface ScooterRow {
+  key: string;
+  unitId?: string;
+  modelId?: string;
+  color?: string;
+  price: number;
+  /** Changed by the admin for this sale; null = the model's terms. */
+  warranty: WarrantyTerm[] | null;
+  /** Gets a registration and number plate when registration is added to the sale. */
+  register: boolean;
+}
 interface TradeInState {
   modelId: string;
   motorNo: string;
@@ -131,16 +143,23 @@ export default function NewSale() {
   const [customerId, setCustomerId] = useState(() => fromDraft('customerId', params.get('customer') || ''));
   const [mode, setMode] = useState<PaymentMode>(() => fromDraft<PaymentMode>('mode', params.get('mode') === 'booking' ? 'booking' : 'full'));
   const [saleDate, setSaleDate] = useState(() => fromDraft('saleDate', todayStr()));
-  const [unitId, setUnitId] = useState(() => fromDraft('unitId', ''));
-  const [unitPrice, setUnitPrice] = useState(() => fromDraft('unitPrice', 0));
-  // The discount is given in one place, beside the total. A scooter discount left in an old draft is added to it.
-  const unitDiscount = 0;
-  const [bookByModel, setBookByModel] = useState(() => fromDraft('bookByModel', false));
-  const [bookingModelId, setBookingModelId] = useState(() => fromDraft('bookingModelId', ''));
-  const [bookingColor, setBookingColor] = useState(() => fromDraft('bookingColor', ''));
+  // The scooters on this bill: a customer can buy (or book) several at once.
+  const [scooters, setScooters] = useState<ScooterRow[]>(() => {
+    if (draft && Array.isArray(draft.scooters)) return draft.scooters as ScooterRow[];
+    // A draft kept before several scooters were possible held one scooter (or one booked model).
+    const one = { key: newId(), price: Number(draft?.unitPrice) || 0, warranty: null, register: true };
+    if (draft?.unitId) return [{ ...one, unitId: String(draft.unitId) }];
+    if (draft?.bookByModel && draft.bookingModelId) return [{ ...one, modelId: String(draft.bookingModelId), color: String(draft.bookingColor || '') }];
+    return [];
+  });
+  // The box to add another scooter (always open while there is none), and for a booking whether it
+  // adds a scooter in stock or a model not in stock yet.
+  const [adding, setAdding] = useState(false);
+  const [addKind, setAddKind] = useState<'stock' | 'model'>(() => fromDraft<'stock' | 'model'>('addKind', fromDraft('bookByModel', false) ? 'model' : 'stock'));
   const [parts, setParts] = useState<PartLine[]>(() => fromDraft<PartLine[]>('parts', []));
   const [freeItems, setFreeItems] = useState<FreeLine[]>(() => fromDraft<FreeLine[]>('freeItems', []));
   const [charges, setCharges] = useState<ChargeLine[]>(() => fromDraft<ChargeLine[]>('charges', []));
+  // The discount is given in one place, beside the total. A scooter discount left in an old draft is added to it.
   const [discount, setDiscount] = useState(() => fromDraft('discount', 0) + fromDraft('unitDiscount', 0));
   const [regOn, setRegOn] = useState(() => fromDraft('regOn', false));
   const [regFee, setRegFee] = useState(() => fromDraft('regFee', settings.registrationFee || 0));
@@ -162,24 +181,22 @@ export default function NewSale() {
   // Kept on this PC as it is typed (see saleDraft.ts); dropped once saved. After Save the form
   // still shows the saved sale until "Start again": that is not a draft (it must not come back).
   const savedRef = useRef(false);
-  const started = !!(customerId || unitId || bookingModelId || parts.length || freeItems.length || charges.length || tradeInOn || notes);
+  const started = !!(customerId || scooters.length || parts.length || freeItems.length || charges.length || tradeInOn || notes);
   useEffect(() => {
     if (result || savedRef.current) return clearSaleDraft();
     if (!started) return;
     const t = window.setTimeout(
       () =>
         writeSaleDraft(user?.id, {
-          customerId, mode, saleDate, unitId, unitPrice, unitDiscount, bookByModel, bookingModelId, bookingColor, parts, freeItems, charges,
-          discount, regOn, regFee, plateCharge, tradeInOn, tradeIn, plan, promisedDate, useCredit, splits, splitsTouched, paymentNote, notes,
-          opened, moreDetails,
+          customerId, mode, saleDate, scooters, addKind, parts, freeItems, charges, discount, regOn, regFee, plateCharge, tradeInOn, tradeIn,
+          plan, promisedDate, useCredit, splits, splitsTouched, paymentNote, notes, opened, moreDetails,
         }),
       300
     );
     return () => window.clearTimeout(t);
   }, [
-    result, started, user?.id, customerId, mode, saleDate, unitId, unitPrice, unitDiscount, bookByModel, bookingModelId, bookingColor, parts,
-    freeItems, charges, discount, regOn, regFee, plateCharge, tradeInOn, tradeIn, plan, promisedDate, useCredit, splits, splitsTouched,
-    paymentNote, notes, opened, moreDetails,
+    result, started, user?.id, customerId, mode, saleDate, scooters, addKind, parts, freeItems, charges, discount, regOn, regFee, plateCharge,
+    tradeInOn, tradeIn, plan, promisedDate, useCredit, splits, splitsTouched, paymentNote, notes, opened, moreDetails,
   ]);
   useEffect(() => {
     if (draft) toast.info('The sale you had not saved is back. Press "Start again" for a new one.', { duration: 6000 });
@@ -192,54 +209,52 @@ export default function NewSale() {
     const id = params.get('unit');
     if (!id) return;
     const u = derived.unitById.get(id);
-    if (u && u.status === 'in_stock') {
-      setUnitId(u.id);
-      setUnitPrice(u.salePrice);
-    }
+    if (u && u.status === 'in_stock') setScooters([{ key: newId(), unitId: u.id, price: u.salePrice, warranty: null, register: true }]);
     // Only on first load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const unit = unitId ? derived.unitById.get(unitId) : undefined;
   const models = useMemo(
     () => data.models.filter((m) => !m.isDeleted && m.isActive !== false).sort((a, b) => `${a.brand} ${a.name}`.localeCompare(`${b.brand} ${b.name}`)),
     [data.models]
   );
   const allModels = useMemo(() => data.models.filter((m) => !m.isDeleted), [data.models]);
-  const bookingModel = bookingModelId ? derived.modelById.get(bookingModelId) : undefined;
-  const useModelBooking = mode === 'booking' && bookByModel && !unitId;
-  const hasScooter = !!unit || (useModelBooking && !!bookingModel);
+  const hasScooter = scooters.length > 0;
+  const many = scooters.length > 1;
+  // A model not in stock can only be booked: such a scooter stays on screen but is left out of a sale.
+  const sellable = useMemo(() => (mode === 'booking' ? scooters : scooters.filter((r) => r.unitId)), [mode, scooters]);
+  const modelOutsideBooking = mode !== 'booking' && scooters.some((r) => !r.unitId);
+  // Scooters already on this sale are not offered again.
+  const pickedIds = useMemo(() => scooters.map((r) => r.unitId).filter((x): x is string => !!x), [scooters]);
+  const registeredCount = regOn ? sellable.filter((r) => r.register).length : 0;
 
-  // Warranty comes from the model; the admin may change it for this sale (null = the model's terms).
-  const warrantyModel = unit ? derived.modelById.get(unit.modelId) : useModelBooking ? bookingModel : undefined;
-  const [warrantyEdit, setWarrantyEdit] = useState<WarrantyTerm[] | null>(null);
-  useEffect(() => setWarrantyEdit(null), [warrantyModel?.id]);
-  const warrantyTerms = warrantyEdit ?? warrantyModel?.warranty ?? [];
-  const warrantyPanel = warrantyModel ? (
-    <WarrantyPanel
-      terms={warrantyTerms}
-      changed={!!warrantyEdit}
-      start={mode === 'booking' ? undefined : saleDate}
-      unit={warrantyUnitOf(settings)}
-      canEdit={can.manageSettings}
-      onChange={setWarrantyEdit}
-    />
-  ) : null;
+  const updateScooter = useCallback((key: string, patch: Partial<ScooterRow>) => setScooters((list) => list.map((r) => (r.key === key ? { ...r, ...patch } : r))), []);
+  const removeScooter = useCallback((key: string) => setScooters((list) => list.filter((r) => r.key !== key)), []);
 
   // A walk-in customer can only buy parts with full payment.
   useEffect(() => {
     if (customerId === WALK_IN_CUSTOMER_ID && (hasScooter || mode !== 'full')) setCustomerId('');
   }, [customerId, hasScooter, mode]);
 
+  // The scooters as the sale will save them.
+  const scooterInputs = useMemo(
+    () =>
+      sellable.map((r) => ({
+        unitId: r.unitId,
+        modelId: r.unitId ? undefined : r.modelId,
+        color: r.unitId ? undefined : r.color || undefined,
+        price: r.price,
+        warranty: r.warranty && can.manageSettings ? r.warranty : undefined,
+        register: r.register,
+      })),
+    [sellable, can.manageSettings]
+  );
+
   // Lines and totals, exactly as the sale will be saved.
   const calc = useMemo(() => {
     try {
       const lines = buildSaleLines({
-        unitId: unit?.id,
-        unitPrice: unit ? unitPrice : useModelBooking ? unitPrice : undefined,
-        unitDiscount,
-        bookingModelId: useModelBooking ? bookingModelId || undefined : undefined,
-        bookingColor: useModelBooking ? bookingColor || undefined : undefined,
+        scooters: scooterInputs,
         parts: parts.map((p) => ({ partId: p.partId, qty: p.qty, price: p.price, discount: p.discount })),
         freeItems: freeItems.map((f) => ({ partId: f.partId, qty: f.qty })),
         charges: charges.map((c) => ({ type: 'other' as const, description: c.description, amount: c.amount })),
@@ -249,7 +264,7 @@ export default function NewSale() {
     } catch (err) {
       return { lines: [], totals: saleTotals([], 0), error: (err as Error).message };
     }
-  }, [buildSaleLines, saleTotals, unit, unitPrice, unitDiscount, useModelBooking, bookingModelId, bookingColor, parts, freeItems, charges, regOn, hasScooter, regFee, plateCharge, discount]);
+  }, [buildSaleLines, saleTotals, scooterInputs, parts, freeItems, charges, regOn, hasScooter, regFee, plateCharge, discount]);
 
   const base = calc.totals.base;
   const tradeInValue = tradeInOn ? Math.max(0, tradeIn.agreedValue || 0) : 0;
@@ -282,10 +297,16 @@ export default function NewSale() {
 
   // Kept the same between redraws, so the pickers are not drawn again while other fields are typed in.
   const pickUnit = useCallback((u: ScooterUnit) => {
-    setUnitId(u.id);
-    setUnitPrice(u.salePrice);
-    setBookByModel(false);
+    setScooters((list) => (list.some((r) => r.unitId === u.id) ? list : [...list, { key: newId(), unitId: u.id, price: u.salePrice, warranty: null, register: true }]));
+    setAdding(false);
   }, []);
+
+  const addModel = (modelId: string) => {
+    const m = derived.modelById.get(modelId);
+    if (!m) return;
+    setScooters((list) => [...list, { key: newId(), modelId: m.id, color: m.colors[0] || '', price: m.salePrice || 0, warranty: null, register: true }]);
+    setAdding(false);
+  };
 
   const addPart = useCallback((part: Part) => {
     setParts((list) => {
@@ -309,11 +330,9 @@ export default function NewSale() {
     setCustomerId('');
     setMode('full');
     setSaleDate(todayStr());
-    setUnitId('');
-    setUnitPrice(0);
-    setBookByModel(false);
-    setBookingModelId('');
-    setBookingColor('');
+    setScooters([]);
+    setAdding(false);
+    setAddKind('stock');
     setParts([]);
     setFreeItems([]);
     setCharges([]);
@@ -344,24 +363,23 @@ export default function NewSale() {
       toast.error(calc.error);
       return;
     }
+    if (modelOutsideBooking) {
+      toast.error('A model that is not in stock can only be booked. Remove it, or choose Booking.');
+      return;
+    }
     if (nothingToSell) {
       toast.error('Add a scooter or a part to the sale. Free gifts and charges go with one.');
       return;
     }
-    if (useModelBooking && !bookingModelId) {
-      toast.error('Choose the model to book.');
+    if (regOn && hasScooter && !registeredCount) {
+      toast.error('Tick the scooters to register, or remove registration.');
       return;
     }
     const input: NewSaleInput = {
       customerId,
       date: saleDate,
       paymentMode: mode,
-      unitId: unit?.id,
-      unitPrice: unit || useModelBooking ? unitPrice : undefined,
-      unitDiscount,
-      unitWarranty: warrantyEdit && can.manageSettings ? warrantyEdit : undefined,
-      bookingModelId: useModelBooking ? bookingModelId : undefined,
-      bookingColor: useModelBooking ? bookingColor || undefined : undefined,
+      scooters: scooterInputs,
       parts: parts.map((p) => ({ partId: p.partId, qty: p.qty, price: p.price, discount: p.discount })),
       freeItems: freeItems.map((f) => ({ partId: f.partId, qty: f.qty })),
       charges: charges.filter((c) => c.amount > 0).map((c) => ({ type: 'other' as const, description: c.description, amount: c.amount })),
@@ -422,7 +440,13 @@ export default function NewSale() {
     mode === 'installment' ? 'Down payment received now' : mode === 'booking' ? 'Advance received now' : mode === 'partial' ? 'Money received now' : 'Money received';
 
   // What is still missing, said in words next to the Save button.
-  const missing = !customerId ? 'Choose the customer (step 1).' : nothingToSell ? 'Choose a scooter (step 2) or add parts (step 3).' : '';
+  const missing = !customerId
+    ? 'Choose the customer (step 1).'
+    : modelOutsideBooking
+      ? 'A model not in stock can only be booked (step 2).'
+      : nothingToSell
+        ? 'Choose a scooter (step 2) or add parts (step 3).'
+        : '';
 
   return (
     <Page>
@@ -462,46 +486,134 @@ export default function NewSale() {
             )}
           </Step>
 
-          <Step n={2} title={mode === 'booking' ? 'Scooter to book' : 'Scooter'} done={hasScooter} icon={Bike}>
+          <Step
+            n={2}
+            title={`${mode === 'booking' ? (many ? 'Scooters to book' : 'Scooter to book') : many ? 'Scooters' : 'Scooter'}${many ? ` (${scooters.length})` : ''}`}
+            done={hasScooter && !modelOutsideBooking}
+            icon={Bike}
+          >
             <div className="space-y-3">
-              {mode === 'booking' && !unit && (
-                <ToggleGroup type="single" value={bookByModel ? 'model' : 'stock'} onValueChange={(v) => v && setBookByModel(v === 'model')} className="justify-start">
-                  <ToggleGroupItem value="stock" variant="outline">
-                    Scooter in stock
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="model" variant="outline">
-                    Model not in stock yet
-                  </ToggleGroupItem>
-                </ToggleGroup>
-              )}
-
-              {unit ? (
-                <div className="space-y-3">
-                  <div className="relative">
-                    <ScooterCard unit={unit} showCost={can.seeCost} />
+              {scooters.map((r, i) => {
+                const unit = r.unitId ? derived.unitById.get(r.unitId) : undefined;
+                const model = derived.modelById.get(unit?.modelId || r.modelId || '');
+                // Warranty comes from the model; the admin may change it for this sale (null = the model's terms).
+                const warranty = model ? (
+                  <WarrantyPanel
+                    terms={r.warranty ?? model.warranty ?? []}
+                    changed={!!r.warranty}
+                    start={mode === 'booking' ? undefined : saleDate}
+                    unit={warrantyUnitOf(settings)}
+                    canEdit={can.manageSettings}
+                    onChange={(t) => updateScooter(r.key, { warranty: t })}
+                    folded={many}
+                  />
+                ) : null;
+                return (
+                  <div key={r.key} className={cn('space-y-3', many && 'rounded-xl border p-3.5')}>
+                    {many && (
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[15px] font-semibold">Scooter {i + 1}</p>
+                        <Button type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" onClick={() => removeScooter(r.key)}>
+                          <X className="h-4 w-4" /> Remove
+                        </Button>
+                      </div>
+                    )}
+                    {r.unitId ? (
+                      unit ? (
+                        <>
+                          <ScooterCard unit={unit} showCost={can.seeCost} />
+                          <Field label="Sale price (Rs)" hint={r.price !== unit.salePrice ? `List price ${rs(unit.salePrice)}` : undefined}>
+                            <NumberInput value={r.price} onChange={(n) => updateScooter(r.key, { price: n })} min={0} className="h-11 text-base font-semibold md:text-base" />
+                          </Field>
+                        </>
+                      ) : (
+                        <p className="text-sm text-destructive">This scooter is no longer in the list. Remove it and choose another.</p>
+                      )
+                    ) : (
+                      <>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <Field label="Model" required>
+                            <Select
+                              value={r.modelId || ''}
+                              onValueChange={(v) => {
+                                const m = derived.modelById.get(v);
+                                updateScooter(r.key, { modelId: v, price: m?.salePrice || 0, color: m?.colors[0] || '', warranty: null });
+                              }}
+                            >
+                              <SelectTrigger>
+                                <SelectValue placeholder="Choose model" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {models.map((m) => (
+                                  <SelectItem key={m.id} value={m.id}>
+                                    {m.brand} {m.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </Field>
+                          <Field label="Colour">
+                            <Select value={r.color || ''} onValueChange={(v) => updateScooter(r.key, { color: v })} disabled={!model}>
+                              <SelectTrigger>
+                                <SelectValue placeholder="Colour" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {(model?.colors.length ? model.colors : settings.colors).map((c) => (
+                                  <SelectItem key={c} value={c}>
+                                    {c}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </Field>
+                          <Field label="Agreed price (Rs)">
+                            <NumberInput value={r.price} onChange={(n) => updateScooter(r.key, { price: n })} min={0} />
+                          </Field>
+                        </div>
+                        {model && <p className="text-sm text-muted-foreground">{modelSpecs(model)} · not in stock yet, chosen at delivery</p>}
+                        {mode !== 'booking' && (
+                          <p className="rounded-lg bg-destructive/10 p-2.5 text-sm font-medium text-destructive">
+                            A model that is not in stock can only be booked. Remove it, or choose Booking.
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {warranty}
+                    {!many && (
+                      <Button variant="outline" size="sm" onClick={() => removeScooter(r.key)}>
+                        <X className="h-4 w-4" /> Choose another scooter
+                      </Button>
+                    )}
                   </div>
-                  <Field label="Sale price (Rs)" hint={unitPrice !== unit.salePrice ? `List price ${rs(unit.salePrice)}` : undefined}>
-                    <NumberInput value={unitPrice} onChange={setUnitPrice} min={0} className="h-11 text-base font-semibold md:text-base" />
-                  </Field>
-                  {warrantyPanel}
-                  <Button variant="outline" size="sm" onClick={() => setUnitId('')}>
-                    <X className="h-4 w-4" /> Choose another scooter
-                  </Button>
-                </div>
-              ) : useModelBooking ? (
-                <div className="space-y-3">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="Model" required>
-                      <Select
-                        value={bookingModelId}
-                        onValueChange={(v) => {
-                          setBookingModelId(v);
-                          const m = derived.modelById.get(v);
-                          setUnitPrice(m?.salePrice || 0);
-                          setBookingColor(m?.colors[0] || '');
-                        }}
-                      >
-                        <SelectTrigger>
+                );
+              })}
+
+              {!hasScooter || adding ? (
+                <div className={cn('space-y-3', hasScooter && 'rounded-xl border border-dashed border-primary/50 p-3.5')}>
+                  {hasScooter && (
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="flex items-center gap-2 text-[15px] font-semibold">
+                        <Plus className="h-4 w-4 text-primary" /> Add another scooter
+                      </p>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(false)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  )}
+                  {mode === 'booking' && (
+                    <ToggleGroup type="single" value={addKind} onValueChange={(v) => v && setAddKind(v as 'stock' | 'model')} className="justify-start">
+                      <ToggleGroupItem value="stock" variant="outline">
+                        Scooter in stock
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="model" variant="outline">
+                        Model not in stock yet
+                      </ToggleGroupItem>
+                    </ToggleGroup>
+                  )}
+                  {mode === 'booking' && addKind === 'model' ? (
+                    <Field label="Model to book" required>
+                      <Select value="" onValueChange={addModel}>
+                        <SelectTrigger className="h-12 text-base">
                           <SelectValue placeholder="Choose model" />
                         </SelectTrigger>
                         <SelectContent>
@@ -513,36 +625,21 @@ export default function NewSale() {
                         </SelectContent>
                       </Select>
                     </Field>
-                    <Field label="Colour">
-                      <Select value={bookingColor} onValueChange={setBookingColor} disabled={!bookingModel}>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Colour" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {(bookingModel?.colors.length ? bookingModel.colors : settings.colors).map((c) => (
-                            <SelectItem key={c} value={c}>
-                              {c}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    <Field label="Agreed price (Rs)">
-                      <NumberInput value={unitPrice} onChange={setUnitPrice} min={0} />
-                    </Field>
-                  </div>
-                  {bookingModel && <p className="text-sm text-muted-foreground">{modelSpecs(bookingModel)}</p>}
-                  {warrantyPanel}
+                  ) : (
+                    <UnitScanInput
+                      onSelect={pickUnit}
+                      browse
+                      excludeIds={pickedIds}
+                      autoFocus={hasScooter}
+                      placeholder="Type or scan the chassis number, or click to choose"
+                      className="[&_input]:h-12 [&_input]:text-base"
+                    />
+                  )}
                 </div>
               ) : (
-                <div className="space-y-2">
-                  <UnitScanInput
-                    onSelect={pickUnit}
-                    browse
-                    placeholder="Type or scan the chassis number, or click to choose"
-                    className="[&_input]:h-12 [&_input]:text-base"
-                  />
-                </div>
+                <Button type="button" variant="outline" className="h-11 w-full border-dashed text-[15px]" onClick={() => setAdding(true)}>
+                  <Plus className="h-4 w-4 text-primary" /> Add another scooter
+                </Button>
               )}
             </div>
           </Step>
@@ -644,13 +741,34 @@ export default function NewSale() {
               {show.registration && (
                 <ExtraBox title="Registration & number plate" icon={FileText} onRemove={() => setRegOn(false)}>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="Registration fee (Rs)">
+                    <Field label={sellable.length > 1 ? 'Registration fee, each (Rs)' : 'Registration fee (Rs)'}>
                       <NumberInput value={regFee} onChange={setRegFee} min={0} />
                     </Field>
-                    <Field label="Number plate charge (Rs)">
+                    <Field label={sellable.length > 1 ? 'Number plate, each (Rs)' : 'Number plate charge (Rs)'}>
                       <NumberInput value={plateCharge} onChange={setPlateCharge} min={0} />
                     </Field>
                   </div>
+                  {sellable.length > 1 && (
+                    <div className="mt-3 space-y-2">
+                      <p className="text-sm font-medium">Which scooters?</p>
+                      {sellable.map((r) => {
+                        const u = r.unitId ? derived.unitById.get(r.unitId) : undefined;
+                        const m = derived.modelById.get(u?.modelId || r.modelId || '');
+                        return (
+                          <label key={r.key} className="flex items-center gap-2 text-[15px]">
+                            <Checkbox checked={r.register} onCheckedChange={(v) => updateScooter(r.key, { register: !!v })} />
+                            {m ? `${m.brand} ${m.name}` : 'Scooter'}
+                            <span className="font-mono text-sm text-muted-foreground">{u ? u.chassisNo : r.color || ''}</span>
+                          </label>
+                        );
+                      })}
+                      <p className={cn('text-sm', registeredCount ? 'text-muted-foreground' : 'font-medium text-destructive')}>
+                        {registeredCount
+                          ? `${registeredCount} × ${rs(round2((regFee || 0) + (plateCharge || 0)))} = ${rs(round2(registeredCount * ((regFee || 0) + (plateCharge || 0))))}`
+                          : 'Tick at least one scooter.'}
+                      </p>
+                    </div>
+                  )}
                 </ExtraBox>
               )}
 
@@ -799,7 +917,7 @@ export default function NewSale() {
 
               {/* The bill */}
               <div className="space-y-1.5 rounded-xl border bg-muted/30 p-3.5 text-[15px]">
-                <Row label="Price" value={rs(calc.totals.subtotal)} />
+                <Row label={sellable.length > 1 ? `Price (${sellable.length} scooters${parts.length ? ' + parts' : ''})` : 'Price'} value={rs(calc.totals.subtotal)} />
                 {calc.totals.chargesTotal > 0 && <Row label="Charges" value={rs(calc.totals.chargesTotal)} />}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">Discount</span>
@@ -984,6 +1102,7 @@ function ResultBody({
   const fin = derived.saleFin.get(sale.id);
   const isBooking = sale.status === 'booked';
   const hasUnit = sale.lines.some((l) => l.kind === 'unit' && l.unitId);
+  const scooterCount = sale.lines.filter((l) => l.kind === 'unit').length;
   const moneyReceipts = result.receipts.filter((r) => r.kind !== 'trade_in' && r.kind !== 'credit_applied');
   return (
     <>
@@ -995,7 +1114,8 @@ function ResultBody({
           {isBooking ? 'Booking' : 'Sale'} {sale.number} saved
         </DialogTitle>
         <DialogDescription className="text-[15px]">
-          {derived.customerById.get(sale.customerId)?.name} · Total {rs(sale.total)} · Paid {rs(fin?.paid || 0)} · Still to pay {rs(fin?.balance || 0)}
+          {derived.customerById.get(sale.customerId)?.name}
+          {scooterCount > 1 ? ` · ${scooterCount} scooters` : ''} · Total {rs(sale.total)} · Paid {rs(fin?.paid || 0)} · Still to pay {rs(fin?.balance || 0)}
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-4">
@@ -1012,7 +1132,7 @@ function ResultBody({
             )}
             {!isBooking && hasUnit && (
               <Button variant="outline" onClick={() => onPrint('warranty')}>
-                <Printer className="h-4 w-4" /> Warranty card
+                <Printer className="h-4 w-4" /> {scooterCount > 1 ? `Warranty cards (${scooterCount})` : 'Warranty card'}
               </Button>
             )}
             {sale.plan && (

@@ -18,6 +18,7 @@ export function WarrantyPanel({
   unit,
   canEdit,
   onChange,
+  folded,
 }: {
   terms: WarrantyTerm[];
   /** True when the admin has changed the terms for this sale. */
@@ -27,9 +28,17 @@ export function WarrantyPanel({
   canEdit: boolean;
   /** New terms for this sale, or null to go back to the model's. */
   onChange: (terms: WarrantyTerm[] | null) => void;
+  /** Several scooters on one sale: one line each until opened, so the page stays short. */
+  folded?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState(false);
   const shown = terms.filter((t) => editing || termMonths(t) > 0);
+  const listed = !folded || open || editing;
+  const summary = terms
+    .filter((t) => termMonths(t) > 0)
+    .map((t) => `${t.part} ${periodText(t, unit)}`)
+    .join(' · ');
 
   return (
     <div className="rounded-xl border bg-muted/25 p-4">
@@ -41,23 +50,31 @@ export function WarrantyPanel({
           <div>
             <p className="text-[15px] font-semibold leading-tight">Warranty</p>
             <p className="text-[13px] text-muted-foreground">{start ? `From ${fmtDate(start)}` : 'Starts on the day the scooter is delivered'}</p>
+            {!listed && <p className="text-[13px] text-muted-foreground">{summary || 'No warranty on this model.'}</p>}
           </div>
         </div>
-        {canEdit && terms.length > 0 && (
+        {((canEdit && terms.length > 0) || (folded && summary)) && (
           <div className="flex gap-1">
+            {folded && !editing && summary && (
+              <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setOpen((v) => !v)}>
+                {open ? 'Hide' : 'Show'}
+              </Button>
+            )}
             {changed && (
               <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => { onChange(null); setEditing(false); }}>
                 <RotateCcw className="h-4 w-4" /> Model&apos;s warranty
               </Button>
             )}
-            <Button type="button" variant="ghost" size="sm" className="text-primary hover:bg-primary/10 hover:text-primary" onClick={() => setEditing((v) => !v)}>
-              <Pencil className="h-4 w-4" /> {editing ? 'Done' : 'Change'}
-            </Button>
+            {canEdit && terms.length > 0 && (
+              <Button type="button" variant="ghost" size="sm" className="text-primary hover:bg-primary/10 hover:text-primary" onClick={() => setEditing((v) => !v)}>
+                <Pencil className="h-4 w-4" /> {editing ? 'Done' : 'Change'}
+              </Button>
+            )}
           </div>
         )}
       </div>
 
-      {shown.length === 0 ? (
+      {!listed ? null : shown.length === 0 ? (
         <p className="mt-3 text-[14px] text-muted-foreground">No warranty on this model.</p>
       ) : (
         <ul className="mt-3 divide-y rounded-lg border bg-card">

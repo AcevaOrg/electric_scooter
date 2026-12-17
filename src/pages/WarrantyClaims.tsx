@@ -18,6 +18,7 @@ import { cmpText, fmtDate, todayStr } from '@/lib/showroom/format';
 import { printWarrantyClaim } from '@/lib/showroom/print';
 import { daysBetween } from '@/lib/showroom/reports';
 import { CLAIM_NEXT, CLAIM_STATUS_LABEL, WHOLE_SCOOTER, claimCoverage, deliveredSaleOf, partCoverage } from '@/lib/showroom/warranty';
+import { saleWarrantyTerms } from '@/lib/showroom/warrantyTerms';
 import { cn } from '@/lib/utils';
 import type { WarrantyClaim, WarrantyClaimStatus, WarrantyResolution } from '@/types/showroom';
 
@@ -488,7 +489,7 @@ function NewClaimDialog({ open, presetUnitId, onOpenChange }: { open: boolean; p
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value={WHOLE_SCOOTER}>{WHOLE_SCOOTER}</SelectItem>
-                        {(model?.warranty || []).map((w) => (
+                        {(unit && sale ? saleWarrantyTerms(sale, derived.modelById, unit.modelId, unit.id) : model?.warranty || []).map((w) => (
                           <SelectItem key={w.part} value={w.part}>
                             {w.part}
                           </SelectItem>

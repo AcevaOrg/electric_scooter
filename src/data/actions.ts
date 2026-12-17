@@ -854,14 +854,31 @@ export function createActions(ctx: ActionCtx) {
     resalePrice?: number;
   }
 
+  /** One scooter on a sale: a scooter in stock, or (bookings only) a model not in stock yet. */
+  interface SaleScooterInput {
+    unitId?: string;
+    /** Booking by model: the scooter is chosen when it is delivered. */
+    modelId?: string;
+    color?: string;
+    /** Left out: the list price. */
+    price?: number;
+    discount?: number;
+    /** Warranty for this scooter on this sale. Left out: the model's terms. Only an admin can change it. */
+    warranty?: WarrantyTerm[];
+    /** With `registration` on the sale: registration and number plate for this scooter too (default yes). */
+    register?: boolean;
+  }
+
   interface NewSaleInput {
     customerId: string;
     date?: string; // YYYY-MM-DD
     paymentMode: PaymentMode;
+    /** The scooters sold or booked on this one bill. */
+    scooters?: SaleScooterInput[];
+    /** One scooter (older callers): used when `scooters` is left out. */
     unitId?: string;
     unitPrice?: number;
     unitDiscount?: number;
-    /** Warranty for the scooter on this sale. Left out: the model's terms. Only an admin can change it. */
     unitWarranty?: WarrantyTerm[];
     bookingModelId?: string;
     bookingColor?: string;
@@ -871,6 +888,7 @@ export function createActions(ctx: ActionCtx) {
     /** Overall discount on top of line discounts. */
     discount: number;
     tradeIn?: TradeInInput;
+    /** Registration fee and plate charge for EACH registered scooter. */
     registration?: { registrationFee: number; plateCharge: number };
     plan?: PlanInput;
     promisedDate?: string;
@@ -879,6 +897,34 @@ export function createActions(ctx: ActionCtx) {
     notes?: string;
     /** The user saw the warnings (selling below cost) and said save anyway. */
     confirmed?: boolean;
+  }
+
+  type ScooterFields = Pick<NewSaleInput, 'scooters' | 'unitId' | 'unitPrice' | 'unitDiscount' | 'unitWarranty' | 'bookingModelId' | 'bookingColor'>;
+
+  /** The scooters of a new sale: `scooters`, or the one-scooter fields older callers send. */
+  function scootersOf(input: ScooterFields): SaleScooterInput[] {
+    if (input.scooters) return input.scooters;
+    const one = { price: input.unitPrice, discount: input.unitDiscount, warranty: input.unitWarranty };
+    if (input.unitId) return [{ unitId: input.unitId, ...one }];
+    if (input.bookingModelId) return [{ modelId: input.bookingModelId, color: input.bookingColor, ...one }];
+    return [];
+  }
+
+  /** How many scooters get a registration and number plate. */
+  const registeredCount = (scooters: SaleScooterInput[], registration: NewSaleInput['registration']) =>
+    registration && (registration.registrationFee > 0 || registration.plateCharge > 0) ? scooters.filter((s) => s.register !== false).length : 0;
+
+  /** Charge lines for registering `count` scooters (fee and plate per scooter, as quantity x price). */
+  function registrationLines(registration: NewSaleInput['registration'], count: number): SaleLine[] {
+    if (!registration || count <= 0) return [];
+    const out: SaleLine[] = [];
+    const add = (chargeType: ChargeType, description: string, amount: number) => {
+      const price = round2(Number(amount) || 0);
+      if (price > 0) out.push({ id: newId(), kind: 'charge', chargeType, description, qty: count, price, discount: 0, cost: 0 });
+    };
+    add('registration', 'Registration fee', registration.registrationFee);
+    add('plate', 'Number plate', registration.plateCharge);
+    return out;
   }
 
   /** A sale whose scooter and parts go for less than they cost. */
@@ -896,40 +942,53 @@ export function createActions(ctx: ActionCtx) {
     receipts: Payment[];
   }
 
-  /** Builds the lines and totals of a sale. Shared by the sale screen preview and createSale. */
-  function buildSaleLines(input: Pick<NewSaleInput, 'unitId' | 'unitPrice' | 'unitDiscount' | 'unitWarranty' | 'bookingModelId' | 'bookingColor' | 'parts' | 'freeItems' | 'charges' | 'registration'>) {
+  /**
+   * Builds the lines and totals of a sale: one line per scooter, then parts, free items and charges.
+   * Shared by the sale screen preview and createSale.
+   */
+  function buildSaleLines(input: ScooterFields & Pick<NewSaleInput, 'parts' | 'freeItems' | 'charges' | 'registration'>) {
     const d = ctx.derived();
     const lines: SaleLine[] = [];
-    if (input.unitId) {
-      const u = d.unitById.get(input.unitId);
-      if (!u) fail('Scooter not found.');
-      const cost = d.unitCost.get(u.id)?.total ?? u.purchaseCost;
-      lines.push({
-        id: newId(),
-        kind: 'unit',
-        unitId: u.id,
-        modelId: u.modelId,
-        description: `${modelLabel(u.modelId)} - ${u.color}${u.condition === 'used' ? ' (used)' : ''}`,
-        qty: 1,
-        price: round2(input.unitPrice ?? u.salePrice),
-        discount: round2(input.unitDiscount || 0),
-        cost,
-        warranty: cleanTerms(input.unitWarranty ?? d.modelById.get(u.modelId)?.warranty),
-      });
-    } else if (input.bookingModelId) {
-      const m = d.modelById.get(input.bookingModelId);
-      if (!m) fail('Model not found.');
-      lines.push({
-        id: newId(),
-        kind: 'unit',
-        modelId: m.id,
-        description: `${m.brand} ${m.name}${input.bookingColor ? ` - ${input.bookingColor}` : ''}`,
-        qty: 1,
-        price: round2(input.unitPrice ?? m.salePrice),
-        discount: round2(input.unitDiscount || 0),
-        cost: 0,
-        warranty: cleanTerms(input.unitWarranty ?? m.warranty),
-      });
+    const scooters = scootersOf(input);
+    const seen = new Set<string>();
+    for (const s of scooters) {
+      if (s.unitId) {
+        const u = d.unitById.get(s.unitId);
+        if (!u) fail('Scooter not found.');
+        if (seen.has(u.id)) fail(`Scooter ${u.chassisNo} is added twice.`);
+        seen.add(u.id);
+        const cost = d.unitCost.get(u.id)?.total ?? u.purchaseCost;
+        lines.push({
+          id: newId(),
+          kind: 'unit',
+          unitId: u.id,
+          modelId: u.modelId,
+          description: `${modelLabel(u.modelId)} - ${u.color}${u.condition === 'used' ? ' (used)' : ''}`,
+          qty: 1,
+          price: round2(s.price ?? u.salePrice),
+          discount: round2(s.discount || 0),
+          cost,
+          warranty: cleanTerms(s.warranty ?? d.modelById.get(u.modelId)?.warranty),
+        });
+      } else if (s.modelId) {
+        const m = d.modelById.get(s.modelId);
+        if (!m) fail('Model not found.');
+        const color = s.color?.trim() || undefined;
+        lines.push({
+          id: newId(),
+          kind: 'unit',
+          modelId: m.id,
+          description: `${m.brand} ${m.name}${color ? ` - ${color}` : ''}`,
+          qty: 1,
+          price: round2(s.price ?? m.salePrice),
+          discount: round2(s.discount || 0),
+          cost: 0,
+          warranty: cleanTerms(s.warranty ?? m.warranty),
+          color,
+        });
+      } else {
+        fail('Choose the scooter (or the model to book).');
+      }
     }
     for (const p of input.parts) {
       const part = d.partById.get(p.partId);
@@ -961,16 +1020,7 @@ export function createActions(ctx: ActionCtx) {
         cost: round2(part.unitCost * f.qty),
       });
     }
-    const charges = [...input.charges];
-    if (input.registration) {
-      if (input.registration.registrationFee > 0) {
-        charges.push({ type: 'registration', description: 'Registration fee', amount: input.registration.registrationFee });
-      }
-      if (input.registration.plateCharge > 0) {
-        charges.push({ type: 'plate', description: 'Number plate', amount: input.registration.plateCharge });
-      }
-    }
-    for (const c of charges) {
+    for (const c of input.charges) {
       const amount = round2(Number(c.amount) || 0);
       if (amount <= 0) continue;
       lines.push({
@@ -984,6 +1034,7 @@ export function createActions(ctx: ActionCtx) {
         cost: 0,
       });
     }
+    lines.push(...registrationLines(input.registration, registeredCount(scooters, input.registration)));
     return lines;
   }
 
@@ -1097,26 +1148,30 @@ export function createActions(ctx: ActionCtx) {
     }
     const walkIn = customerId === WALK_IN_CUSTOMER_ID;
 
-    // Scooter.
-    let unit: ScooterUnit | undefined;
-    if (input.unitId) {
-      unit = d.unitById.get(input.unitId);
-      if (!unit) fail('Scooter not found.');
-      if (unit.status !== 'in_stock') fail(`Scooter ${unit.chassisNo} is not in stock (${unit.status.replace('_', ' ')}).`);
+    // Scooters: one or more on the same bill.
+    // Only the admin may give a different warranty from the model's.
+    const scooters = scootersOf(input).map((s) => ({ ...s, warranty: can().manageSettings ? s.warranty : undefined }));
+    const units: ScooterUnit[] = [];
+    for (const s of scooters) {
+      if (s.unitId) {
+        const unit = d.unitById.get(s.unitId);
+        if (!unit) fail('Scooter not found.');
+        if (unit.status !== 'in_stock') fail(`Scooter ${unit.chassisNo} is not in stock (${unit.status.replace('_', ' ')}).`);
+        if (units.some((u) => u.id === unit.id)) fail(`Scooter ${unit.chassisNo} is added twice.`);
+        units.push(unit);
+      } else if (s.modelId) {
+        if (!isBooking) fail('A model that is not in stock can only be booked. Choose a scooter in stock to sell.');
+      } else {
+        fail('Choose the scooter (or the model to book).');
+      }
     }
-    if (isBooking && !unit && !input.bookingModelId) fail('A booking needs a scooter or a model.');
-    if (walkIn && (unit || isBooking || input.paymentMode !== 'full')) {
+    if (isBooking && !scooters.length) fail('A booking needs a scooter or a model.');
+    if (walkIn && (scooters.length || isBooking || input.paymentMode !== 'full')) {
       fail('A walk-in customer can only buy parts with full payment. Add the customer for a scooter sale.');
     }
 
     const lines = buildSaleLines({
-      unitId: unit?.id,
-      unitPrice: input.unitPrice,
-      unitDiscount: input.unitDiscount,
-      // Only the admin may give a different warranty from the model's.
-      unitWarranty: can().manageSettings ? input.unitWarranty : undefined,
-      bookingModelId: unit ? undefined : input.bookingModelId,
-      bookingColor: input.bookingColor,
+      scooters,
       parts: input.parts,
       freeItems: input.freeItems,
       charges: input.charges,
@@ -1127,7 +1182,9 @@ export function createActions(ctx: ActionCtx) {
     checkPrices(lines);
     if (!isBooking) checkPartStock(lines);
     if (input.paymentMode === 'installment' && !input.plan) fail('Set up the installment plan.');
-    if (input.paymentMode === 'installment' && !unit) fail('Installment plans are for scooter sales.');
+    if (input.paymentMode === 'installment' && !units.length) fail('Installment plans are for scooter sales.');
+    const scooterLinesNew = lines.filter((l) => l.kind === 'unit');
+    const firstModelLine = scooterLinesNew.find((l) => !l.unitId);
 
     const saleId = newId();
     const saleDate = input.date ? dayToIso(input.date) : now();
@@ -1210,17 +1267,23 @@ export function createActions(ctx: ActionCtx) {
     if (input.paymentMode === 'partial' && input.promisedDate && input.promisedDate < dayOf(saleDate)) fail('The promised date is before the sale date.');
     warnUnlessConfirmed(belowCostWarnings(lines, input.discount), input.confirmed);
 
-    let registration: Registration | undefined;
-    if (input.registration && (input.registration.registrationFee > 0 || input.registration.plateCharge > 0)) {
-      registration = stamp({
-        saleId,
-        customerId,
-        unitId: unit?.id,
-        registrationFee: round2(input.registration.registrationFee),
-        plateCharge: round2(input.registration.plateCharge),
-        status: 'pending' as RegistrationStatus,
-      }) as Registration;
-      changes.push({ table: 'registrations', row: registration });
+    // One registration and number plate per registered scooter; its line remembers which.
+    const registrations: Registration[] = [];
+    if (registeredCount(scooters, input.registration)) {
+      scooterLinesNew.forEach((line, i) => {
+        if (scooters[i].register === false) return;
+        const reg = stamp({
+          saleId,
+          customerId,
+          unitId: line.unitId,
+          registrationFee: round2(input.registration!.registrationFee),
+          plateCharge: round2(input.registration!.plateCharge),
+          status: 'pending' as RegistrationStatus,
+        }) as Registration;
+        line.registrationId = reg.id;
+        registrations.push(reg);
+        changes.push({ table: 'registrations', row: reg });
+      });
     }
 
     const sale = stamp({
@@ -1241,12 +1304,12 @@ export function createActions(ctx: ActionCtx) {
       total: totals.total,
       tradeInId: tradeIn?.id,
       tradeInValue,
-      bookingModelId: !unit && isBooking ? input.bookingModelId : undefined,
-      bookingColor: !unit && isBooking ? input.bookingColor : undefined,
+      bookingModelId: isBooking ? firstModelLine?.modelId : undefined,
+      bookingColor: isBooking ? firstModelLine?.color : undefined,
       deliveredAt: undefined,
       promisedDate: input.paymentMode === 'partial' ? input.promisedDate || undefined : undefined,
       plan,
-      registrationId: registration?.id,
+      registrationId: registrations[0]?.id,
       notes: input.notes?.trim() || undefined,
     }) as Sale;
     changes.unshift({ table: 'sales', row: sale });
@@ -1315,19 +1378,23 @@ export function createActions(ctx: ActionCtx) {
     }
     for (const r of receipts) changes.push({ table: 'payments', row: r });
 
-    if (unit) {
-      const fullyPaid = !isBooking && round2(totals.total - tradeInValue - credit - paidNow) <= EPS;
+    const fullyPaid = !isBooking && round2(totals.total - tradeInValue - credit - paidNow) <= EPS;
+    for (const unit of units) {
       changes.push({
         table: 'units',
         row: stamp({ ...unit, status: isBooking ? 'booked' : fullyPaid ? 'sold_paid' : 'sold_due', saleId }) as ScooterUnit,
       });
     }
+    const what =
+      scooterLinesNew.length > 1
+        ? `${scooterLinesNew.length} scooters (${scooterLinesNew.map((l) => l.description).join(', ')})`
+        : lines.map((l) => l.description).slice(0, 2).join(', ');
     changes.push(
       audit(
         'create',
         'sales',
         saleId,
-        `${isBooking ? 'Booking' : 'Sale'} ${sale.number}: ${lines.map((l) => l.description).slice(0, 2).join(', ')}, total ${sale.total}`,
+        `${isBooking ? 'Booking' : 'Sale'} ${sale.number}: ${what}, total ${sale.total}`,
         undefined,
         { customer: d.customerById.get(customerId)?.name ?? 'Walk-in', total: sale.total, mode: sale.paymentMode }
       )
@@ -1336,16 +1403,21 @@ export function createActions(ctx: ActionCtx) {
     return { sale, receipts };
   }
 
-  /** A booking becomes a sale when the scooter is handed over. */
+  /**
+   * A booking becomes a sale when its scooters are handed over. Every scooter line needs a scooter:
+   * the one booked, or one chosen now (`units`: line id -> scooter; `unitId` for the first line).
+   */
   async function deliverBooking(
     saleId: string,
     input: {
       unitId?: string;
+      units?: Record<string, string>;
       paymentMode: Exclude<PaymentMode, 'booking'>;
       plan?: PlanInput;
       promisedDate?: string;
       payment: { splits: PaymentSplit[]; note?: string };
-      registration?: { registrationFee: number; plateCharge: number };
+      /** Fee and plate per scooter; `lineIds` picks the scooters (default: all of them). */
+      registration?: { registrationFee: number; plateCharge: number; lineIds?: string[] };
       /** The user saw the warnings (selling below cost) and said save anyway. */
       confirmed?: boolean;
     }
@@ -1354,52 +1426,75 @@ export function createActions(ctx: ActionCtx) {
     const d = ctx.derived();
     const sale = d.saleById.get(saleId);
     if (!sale || sale.status !== 'booked') fail('This booking is not open.');
-    const unitLine = sale.lines.find((l) => l.kind === 'unit');
-    if (!unitLine) fail('This booking has no scooter.');
-    const unitId = input.unitId || unitLine.unitId;
-    if (!unitId) fail('Choose the scooter to deliver (scan its chassis number).');
-    const unit = d.unitById.get(unitId);
-    if (!unit) fail('Scooter not found.');
-    const ownUnit = unit.id === unitLine.unitId;
-    if (ownUnit ? unit.status !== 'booked' : unit.status !== 'in_stock') fail(`Scooter ${unit.chassisNo} is not available.`);
+    const bookedLines = sale.lines.filter((l) => l.kind === 'unit');
+    if (!bookedLines.length) fail('This booking has no scooter.');
+
+    // The scooter handed over for each line.
+    const chosen = new Map<string, ScooterUnit>();
+    bookedLines.forEach((l, i) => {
+      const id = input.units?.[l.id] || (i === 0 ? input.unitId : undefined) || l.unitId;
+      if (!id) {
+        fail(bookedLines.length > 1 ? `Choose the scooter for ${l.description} (scan its chassis number).` : 'Choose the scooter to deliver (scan its chassis number).');
+      }
+      const unit = d.unitById.get(id);
+      if (!unit) fail('Scooter not found.');
+      if ([...chosen.values()].some((u) => u.id === unit.id)) fail(`Scooter ${unit.chassisNo} is chosen twice.`);
+      const heldHere = unit.status === 'booked' && unit.saleId === saleId;
+      if (!heldHere && unit.status !== 'in_stock') fail(`Scooter ${unit.chassisNo} is not available.`);
+      chosen.set(l.id, unit);
+    });
+    const handedIds = new Set([...chosen.values()].map((u) => u.id));
 
     const changes: Change[] = [];
-    // A different scooter than the one booked: free the booked one.
-    if (unitLine.unitId && !ownUnit) {
-      const old = d.unitById.get(unitLine.unitId);
-      if (old) changes.push({ table: 'units', row: stamp({ ...old, status: 'in_stock' as const, saleId: undefined }) as ScooterUnit });
+    // A booked scooter that is not handed over (another one was chosen) goes back in stock.
+    for (const l of bookedLines) {
+      if (!l.unitId || handedIds.has(l.unitId)) continue;
+      const old = d.unitById.get(l.unitId);
+      if (old && old.saleId === saleId) changes.push({ table: 'units', row: stamp({ ...old, status: 'in_stock' as const, saleId: undefined }) as ScooterUnit });
     }
-    const cost = d.unitCost.get(unit.id)?.total ?? unit.purchaseCost;
-    let lines = sale.lines.map((l) =>
-      l.id === unitLine.id
-        ? {
-            ...l,
-            unitId: unit.id,
-            modelId: unit.modelId,
-            description: `${modelLabel(unit.modelId)} - ${unit.color}${unit.condition === 'used' ? ' (used)' : ''}`,
-            cost,
-            // Bookings saved before warranty copies were kept get the model's terms now.
-            warranty: l.warranty ?? cleanTerms(d.modelById.get(unit.modelId)?.warranty),
-          }
-        : l
-    );
-    let registration: Registration | undefined;
-    if (input.registration && !sale.registrationId && (input.registration.registrationFee > 0 || input.registration.plateCharge > 0)) {
-      const extra = buildSaleLines({ parts: [], freeItems: [], charges: [], registration: input.registration });
-      lines = [...lines, ...extra];
-      registration = stamp({
-        saleId,
-        customerId: sale.customerId,
-        unitId: unit.id,
-        registrationFee: round2(input.registration.registrationFee),
-        plateCharge: round2(input.registration.plateCharge),
-        status: 'pending' as RegistrationStatus,
-      }) as Registration;
-      changes.push({ table: 'registrations', row: registration });
-    } else if (sale.registrationId) {
-      const reg = ctx.data().registrations.find((r) => r.id === sale.registrationId);
+
+    // Registrations already on the booking follow their scooter. Old bookings kept one, on the sale only.
+    const regs = ctx.data().registrations.filter((r) => !r.isDeleted && (r.saleId === saleId || r.id === sale.registrationId));
+    const lineOfLegacyReg = sale.registrationId && !bookedLines.some((l) => l.registrationId) ? bookedLines[0].id : undefined;
+    // New registrations, only when the booking had none.
+    const regInput = input.registration && !regs.length ? input.registration : undefined;
+    const regLineIds = regInput ? new Set(regInput.lineIds ?? bookedLines.map((l) => l.id)) : new Set<string>();
+    const newRegCount = regInput && (regInput.registrationFee > 0 || regInput.plateCharge > 0) ? bookedLines.filter((l) => regLineIds.has(l.id)).length : 0;
+    const newRegs: Registration[] = [];
+
+    let lines = sale.lines.map((l) => {
+      const unit = chosen.get(l.id);
+      if (!unit) return l;
+      let registrationId = l.registrationId;
+      const regId = l.registrationId || (l.id === lineOfLegacyReg ? sale.registrationId : undefined);
+      const reg = regId ? regs.find((r) => r.id === regId) : undefined;
       if (reg && reg.unitId !== unit.id) changes.push({ table: 'registrations', row: stamp({ ...reg, unitId: unit.id }) as Registration });
-    }
+      if (newRegCount && regLineIds.has(l.id)) {
+        const r = stamp({
+          saleId,
+          customerId: sale.customerId,
+          unitId: unit.id,
+          registrationFee: round2(regInput!.registrationFee),
+          plateCharge: round2(regInput!.plateCharge),
+          status: 'pending' as RegistrationStatus,
+        }) as Registration;
+        newRegs.push(r);
+        changes.push({ table: 'registrations', row: r });
+        registrationId = r.id;
+      }
+      return {
+        ...l,
+        unitId: unit.id,
+        modelId: unit.modelId,
+        description: `${modelLabel(unit.modelId)} - ${unit.color}${unit.condition === 'used' ? ' (used)' : ''}`,
+        cost: d.unitCost.get(unit.id)?.total ?? unit.purchaseCost,
+        // Bookings saved before warranty copies were kept get the model's terms now.
+        warranty: l.warranty ?? cleanTerms(d.modelById.get(unit.modelId)?.warranty),
+        color: undefined,
+        ...(registrationId ? { registrationId } : {}),
+      };
+    });
+    if (newRegCount) lines = [...lines, ...registrationLines(regInput, newRegCount)];
     checkPartStock(lines);
 
     const fin = d.saleFin.get(saleId)!;
@@ -1437,7 +1532,7 @@ export function createActions(ctx: ActionCtx) {
       promisedDate: input.paymentMode === 'partial' ? input.promisedDate || undefined : undefined,
       deliveredAt,
       bookingModelId: sale.bookingModelId,
-      registrationId: sale.registrationId || registration?.id,
+      registrationId: sale.registrationId || newRegs[0]?.id,
     }) as Sale;
     changes.unshift({ table: 'sales', row: updated });
     if (schedule.length) for (const i of installmentRows(updated, schedule)) changes.push({ table: 'installments', row: i });
@@ -1463,8 +1558,9 @@ export function createActions(ctx: ActionCtx) {
     }
     for (const r of receipts) changes.push({ table: 'payments', row: r });
     const fullyPaid = round2(due - paidNow) <= EPS;
-    changes.push({ table: 'units', row: stamp({ ...unit, status: fullyPaid ? 'sold_paid' : 'sold_due', saleId }) as ScooterUnit });
-    changes.push(audit('deliver', 'sales', saleId, `Delivered booking ${sale.number} (${unit.chassisNo})`, sale, updated));
+    const handed = [...chosen.values()];
+    for (const unit of handed) changes.push({ table: 'units', row: stamp({ ...unit, status: fullyPaid ? 'sold_paid' : 'sold_due', saleId }) as ScooterUnit });
+    changes.push(audit('deliver', 'sales', saleId, `Delivered booking ${sale.number} (${handed.map((u) => u.chassisNo).join(', ')})`, sale, updated));
     await ctx.commit(changes);
     return { sale: updated, receipts };
   }
@@ -1485,10 +1581,12 @@ export function createActions(ctx: ActionCtx) {
     const changes: Change[] = [];
     const updated = stamp({ ...sale, status: 'cancelled' as const, cancelInfo: { date: now(), reason: input.reason?.trim(), forfeit, userId: a.userId, userName: a.userName } }) as Sale;
     changes.push({ table: 'sales', row: updated });
-    const unitId = sale.lines.find((l) => l.kind === 'unit')?.unitId;
-    const unit = unitId ? d.unitById.get(unitId) : undefined;
-    if (unit && unit.status === 'booked' && unit.saleId === saleId) {
-      changes.push({ table: 'units', row: stamp({ ...unit, status: 'in_stock' as const, saleId: undefined }) as ScooterUnit });
+    // Every scooter held for the booking goes back in stock.
+    for (const l of sale.lines) {
+      const unit = l.kind === 'unit' && l.unitId ? d.unitById.get(l.unitId) : undefined;
+      if (unit && unit.status === 'booked' && unit.saleId === saleId) {
+        changes.push({ table: 'units', row: stamp({ ...unit, status: 'in_stock' as const, saleId: undefined }) as ScooterUnit });
+      }
     }
     if (refund > 0) {
       changes.push({

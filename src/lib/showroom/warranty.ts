@@ -62,7 +62,7 @@ export function claimCoverage(d: Derived, unit: ScooterUnit, part: string, date:
   const start = dayOf(sale.deliveredAt || sale.date);
   const name = part.trim().toLowerCase();
   // The warranty this scooter was sold with (the sale's copy), not the model's terms today.
-  const terms = saleWarrantyTerms(sale, d.modelById, unit.modelId);
+  const terms = saleWarrantyTerms(sale, d.modelById, unit.modelId, unit.id);
   if (part === WHOLE_SCOOTER) {
     const ends = terms
       .map((t) => ((t.months || 0) + (t.extraMonths || 0) ? addPeriods(start, (t.months || 0) + (t.extraMonths || 0), 'monthly') : ''))
