@@ -39,6 +39,9 @@ function start() {
         nodeIntegration: false,
         sandbox: true,
         webSecurity: true,
+        // Names, phone and chassis numbers are not dictionary words: checking every word typed cost
+        // time on each key press and drew red lines under them.
+        spellcheck: false,
       },
     });
 

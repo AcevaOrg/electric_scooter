@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -53,10 +53,21 @@ export default function Dashboard() {
     [can.seeProfit, data, derived, branch, today]
   );
   // Saved values that break the checks (old mistakes, Excel imports): only for those who can fix them.
-  const wrongValues = useMemo(
-    () => (can.editMasterData ? findDataProblems(data, derived, settings).filter((p) => p.level === 'error').length : 0),
-    [can.editMasterData, data, derived, settings]
-  );
+  // Counted once the dashboard is on screen: checking every record held up showing it.
+  const [wrongValues, setWrongValues] = useState(0);
+  useEffect(() => {
+    if (!can.editMasterData) {
+      setWrongValues(0);
+      return;
+    }
+    const count = () => setWrongValues(findDataProblems(data, derived, settings).filter((p) => p.level === 'error').length);
+    if (typeof window.requestIdleCallback !== 'function') {
+      const t = window.setTimeout(count, 200);
+      return () => window.clearTimeout(t);
+    }
+    const id = window.requestIdleCallback(count, { timeout: 2000 });
+    return () => window.cancelIdleCallback(id);
+  }, [can.editMasterData, data, derived, settings]);
   const openClaims = useMemo(() => data.warranty_claims.filter((c) => !c.isDeleted && c.status !== 'closed').length, [data.warranty_claims]);
   const toCollect = s.overdue.amount + s.dueToday.amount;
   const bookedCount = s.stockByModel.reduce((t, m) => t + m.booked, 0);

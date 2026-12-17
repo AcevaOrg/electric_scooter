@@ -6,7 +6,8 @@
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { server, stampText } from './fakeSupabase';
-import { localDb } from '@/data/localDb';
+import { getMeta, localDb } from '@/data/localDb';
+import { journalRows, loadData, wholeTableQuicker, writeSnapshotIfDue } from '@/data/snapshot';
 import { TABLES } from '@/data/schema';
 import { PULL_PAGE, checkServer, databaseVersion, fetchRow, pullTable, pushOutbox, refusalText, toDbRow } from '@/data/cloudSync';
 import { discardOutboxItem, failedItems, outboxKey, outboxState, queueRows, refetchDone, retryFailed, rowsToRefetch } from '@/data/outbox';
@@ -491,6 +492,85 @@ step('small guards: CSV, scanner, wrong passwords, unsaved sale');
   ok(readSaleDraft('u1', now + 25 * 3600_000) === undefined, 'not after a day');
   clearSaleDraft();
   ok(readSaleDraft('u1', now) === undefined, 'cleared once saved');
+}
+
+// ---------------------------------------------------------------------------
+step('quick-start copy: rows saved after it, a few or a whole restore, are all read back');
+{
+  for (const t of ['customers', 'branches']) await localDb.table_(t).clear();
+  await localDb.journal.clear();
+  await localDb.snapshot.clear();
+  const at = (n: number) => `2026-12-0${n}T09:00:00.000Z`;
+  const first = Array.from({ length: 300 }, (_, i) => customer(`qs${i}`));
+  await localDb.table_('customers').bulkPut(first);
+  await localDb.table_('branches').put({ id: 'qb1', name: 'Main', isActive: true, createdAt: at(1), updatedAt: at(1) });
+  const noIdle = async () => {};
+  const written = await loadData();
+  await writeSnapshotIfDue(() => written, noIdle, () => false);
+  ok((await getMeta('snapshot')) && (await localDb.journal.count()) === 0, 'copy written, journal emptied');
+
+  // Saves after the copy, as commit() writes them: 250 customers (most of the table: read whole) and one branch (read by id).
+  const changed = [
+    ...Array.from({ length: 150 }, (_, i) => customer(`qs${i}`, { name: `Changed ${i}`, updatedAt: at(5) })),
+    ...Array.from({ length: 100 }, (_, i) => customer(`qn${i}`, { updatedAt: at(5) })),
+  ];
+  const branch = { id: 'qb1', name: 'Head office', isActive: true, createdAt: at(1), updatedAt: at(5) };
+  await localDb.transaction('rw', [localDb.table_('customers'), localDb.table_('branches'), localDb.journal], async () => {
+    await localDb.table_('customers').bulkPut(changed);
+    await localDb.table_('branches').put(branch);
+    await journalRows([['customers', changed], ['branches', [branch]]]);
+  });
+  ok(wholeTableQuicker(250, 300) && !wholeTableQuicker(1, 1) && !wholeTableQuicker(250, 100_000), 'which tables are read whole');
+  const back = await loadData();
+  const byId = new Map(back.customers.map((c) => [c.id, c]));
+  ok(back.customers.length === 400 && byId.size === 400, 'every customer once: 300 old + 100 new');
+  ok(byId.get('qs0')?.name === 'Changed 0' && byId.get('qs149')?.name === 'Changed 149' && byId.get('qs150')?.name === 'Customer qs150', 'changed ones in their new version');
+  ok(byId.has('qn99'), 'new ones there');
+  ok(back.branches.length === 1 && back.branches[0].name === 'Head office', 'a table with one change read by id');
+
+  // A restore lands while a copy is being written: once that copy is done, a new one is made.
+  const save = async (rows: Row[]) =>
+    localDb.transaction('rw', [localDb.table_('customers'), localDb.journal], async () => {
+      await localDb.table_('customers').bulkPut(rows);
+      await journalRows([['customers', rows]]);
+    });
+  const many = (prefix: string) => Array.from({ length: 3100 }, (_, i) => customer(`${prefix}${i}`, { updatedAt: at(6) }));
+  await save(many('qm'));
+  let mem = await loadData();
+  const cur = () => mem;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let waiting = false;
+  const idle = async () => {
+    if (!waiting) {
+      waiting = true;
+      await gate;
+    }
+  };
+  const writingNow = writeSnapshotIfDue(cur, idle, () => false);
+  while (!waiting) await new Promise((r) => setTimeout(r, 1));
+  const restored = many('qr');
+  await save(restored);
+  mem = { ...mem, customers: [...mem.customers, ...(restored as unknown as ShowroomData['customers'])] };
+  await writeSnapshotIfDue(cur, idle, () => false); // asked while busy: returns at once
+  ok((await localDb.journal.count()) > 3000, 'the busy copy has not cleared the restore yet');
+  release();
+  await writingNow;
+  ok((await localDb.journal.count()) === 0, 'a second copy covered the restore');
+  const after = await loadData();
+  ok(after.customers.length === 400 + 3100 + 3100 && after.customers.some((c) => c.id === 'qr3099'), 'and it holds every row');
+
+  // Two asks at the same moment write one copy, not two at once.
+  await save([customer('qx1')]);
+  const gen0 = ((await getMeta<{ gen: number }>('snapshot'))?.gen || 0);
+  mem = await loadData();
+  await save(many('qy'));
+  mem = await loadData();
+  await Promise.all([writeSnapshotIfDue(cur, async () => {}, () => false), writeSnapshotIfDue(cur, async () => {}, () => false)]);
+  ok(((await getMeta<{ gen: number }>('snapshot'))?.gen || 0) === gen0 + 1, 'one new copy');
+  for (const t of ['customers', 'branches']) await localDb.table_(t).clear();
+  await localDb.journal.clear();
+  await localDb.snapshot.clear();
 }
 
 console.log(`\nAll ${checks} checks passed.`);

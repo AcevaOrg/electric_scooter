@@ -70,11 +70,18 @@ async function readSnapshot(): Promise<{ data: ShowroomData; changed: number } |
     idsByTable.get(j.table)!.add(j.id);
   }
   if (idsByTable.size) {
+    // A table with many rows saved since (a restored backup, a new PC's first download) is read
+    // whole: one request for all its rows is far quicker than one request per row.
+    const whole = new Set([...idsByTable].filter(([t, ids]) => wholeTableQuicker(ids.size, data[t].length)).map(([t]) => t));
     const tables = [...idsByTable.keys()];
     const fresh = await localDb.transaction('r', tables.map((t) => localDb.table_(t)), () =>
-      Promise.all(tables.map((t) => localDb.table_(t).bulkGet([...idsByTable.get(t)!])))
+      Promise.all(tables.map((t) => (whole.has(t) ? localDb.table_(t).toArray() : localDb.table_(t).bulkGet([...idsByTable.get(t)!]))))
     );
     tables.forEach((t, n) => {
+      if (whole.has(t)) {
+        data[t] = fresh[n] as Row[];
+        return;
+      }
       const list = data[t];
       const at = new Map(list.map((r, i) => [r.id, i]));
       for (const row of fresh[n]) {
@@ -88,6 +95,14 @@ async function readSnapshot(): Promise<{ data: ShowroomData; changed: number } |
     });
   }
   return { data: data as unknown as ShowroomData, changed: journal.length };
+}
+
+/**
+ * Reading rows one by one costs about ten times more per row than reading a whole table, so a
+ * table is read whole once more than a tenth of it changed since the snapshot.
+ */
+export function wholeTableQuicker(changed: number, inSnapshot: number): boolean {
+  return changed > 200 && changed * 10 > inSnapshot;
 }
 
 /** Whether the next snapshot should be written (none yet, or many rows changed since). */
@@ -128,16 +143,36 @@ export function blockSnapshot() {
 }
 
 let writing = false;
+/** Asked for while one was being written (e.g. by a restore right after opening): looked at after it. */
+let again = false;
 
 /**
  * Writes a new snapshot if one is due, a block at a time when the app is idle. `current` gives the
  * data in memory; `idle` waits for an idle moment; `stop` says when to give up (app closing).
  */
 export async function writeSnapshotIfDue(current: () => ShowroomData, idle: () => Promise<void>, stop: () => boolean): Promise<void> {
-  if (blocked || writing) return;
-  if (!rewriteDue && (await localDb.journal.count()) <= REWRITE_AFTER) return;
+  if (blocked) return;
+  if (writing) {
+    again = true;
+    return;
+  }
+  // Taken before the first wait, so two calls at the same moment never both write.
   writing = true;
   try {
+    await writeIfDue(current, idle, stop);
+  } finally {
+    writing = false;
+  }
+  // Rows saved while that copy was made (a restore, say) may make another one due.
+  if (again && !blocked && !stop()) {
+    again = false;
+    await writeSnapshotIfDue(current, idle, stop);
+  }
+}
+
+async function writeIfDue(current: () => ShowroomData, idle: () => Promise<void>, stop: () => boolean): Promise<void> {
+  try {
+    if (!rewriteDue && (await localDb.journal.count()) <= REWRITE_AFTER) return;
     // The journal position is read first, then the data: every journal entry up to it is then in
     // the data taken (memory is updated before the disk). Entries after it are kept and read again.
     const upTo = ((await localDb.journal.orderBy('seq').lastKey()) as number | undefined) ?? 0;
@@ -170,7 +205,5 @@ export async function writeSnapshotIfDue(current: () => ShowroomData, idle: () =
     rewriteDue = false;
   } catch (err) {
     console.warn('Quick-start copy not written', err);
-  } finally {
-    writing = false;
   }
 }

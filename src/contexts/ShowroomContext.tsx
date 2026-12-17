@@ -658,9 +658,11 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
           schedulePush();
         }
       }
+      // A large restore goes into the quick-start copy now, not at the next opening (which would be slow).
+      if (changes.length) void saveQuickStart();
       return { restored: restored + photos.rows.length, kept };
     },
-    [commit, markQueued, schedulePush]
+    [commit, markQueued, schedulePush, saveQuickStart]
   );
 
   const eraseLocalData = useCallback(async () => {

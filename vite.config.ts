@@ -81,6 +81,9 @@ export default defineConfig(({ mode }) => {
           if (id.includes("@supabase")) return "supabase";
           if (id.includes("dexie")) return "dexie";
           if (id.includes("@radix-ui")) return "radix";
+          // Small helpers used by the whole app. Left unassigned, they were pulled into the chart
+          // chunk (recharts uses clsx too), so every start loaded and ran the charts library.
+          if (/\/node_modules\/(clsx|tailwind-merge|class-variance-authority)\//.test(p)) return "ui-utils";
           if (id.includes("recharts") || id.includes("d3-")) return "charts";
           if (id.includes("xlsx") || id.includes("jspdf") || id.includes("html2canvas")) return "export";
           return undefined;
