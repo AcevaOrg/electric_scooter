@@ -26,6 +26,7 @@ import { PAYMENT_KIND_LABEL, daysSince, methodsText, supplierInvoiceDues } from 
 import { useAuth } from '@/contexts/useAuth';
 import { useShowroom } from '@/contexts/useShowroom';
 import { useWithWarnings } from '@/components/showroom/warningConfirmContext';
+import { ShowMore } from '@/components/showroom/showMore';
 import { cmpText, fmtDate, fmtDateTime, rs } from '@/lib/showroom/format';
 import { cn } from '@/lib/utils';
 import type { Payment } from '@/types/showroom';
@@ -170,59 +171,64 @@ export default function SupplierDetail() {
           {invoices.length === 0 && !dueById.has('opening') ? (
             <EmptyState title="No purchase invoices yet" />
           ) : (
-            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Invoice</TableHead>
-                    <TableHead>Supplier inv.</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Items</TableHead>
-                    <TableHead className="text-right">Total</TableHead>
-                    <TableHead className="text-right">Paid (oldest first)</TableHead>
-                    <TableHead className="text-right">Still owed</TableHead>
-                    <TableHead className="text-right">Age</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {dueById.has('opening') && (
-                    <TableRow className="bg-muted/30">
-                      <TableCell colSpan={4} className="font-medium">
-                        Opening balance
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">{rs(dueById.get('opening')!.total)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{rs(dueById.get('opening')!.paid)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{rs(dueById.get('opening')!.remaining)}</TableCell>
-                      <TableCell />
-                    </TableRow>
-                  )}
-                  {invoices.map((inv) => {
-                    const due = dueById.get(inv.id);
-                    const scooters = inv.lines.filter((l) => l.kind === 'model').reduce((t, l) => t + l.qty, 0);
-                    const parts = inv.lines.filter((l) => l.kind === 'part').reduce((t, l) => t + l.qty, 0);
-                    return (
-                      <TableRow key={inv.id} className={cn('cursor-pointer', inv.status === 'cancelled' && 'text-muted-foreground line-through')} onClick={() => navigate(`/purchases/${inv.id}`)}>
-                        <TableCell className="font-mono text-xs">{inv.number}</TableCell>
-                        <TableCell className="text-xs">{inv.supplierInvoiceNo || '-'}</TableCell>
-                        <TableCell className="whitespace-nowrap">{fmtDate(inv.date)}</TableCell>
-                        <TableCell className="whitespace-nowrap text-xs">
-                          {[scooters && `${scooters} scooter${scooters > 1 ? 's' : ''}`, parts && `${parts} parts`].filter(Boolean).join(', ') || '-'}
-                          {inv.status === 'cancelled' && ' (cancelled)'}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">{rs(inv.total)}</TableCell>
-                        <TableCell className="text-right tabular-nums">{due ? rs(due.paid) : '-'}</TableCell>
-                        <TableCell className={cn('text-right font-medium tabular-nums', (due?.remaining || 0) > 0.5 && 'text-destructive')}>
-                          {due ? (due.remaining > 0.5 ? rs(due.remaining) : 'Paid') : '-'}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-right text-xs">
-                          {due && due.remaining > 0.5 ? `${daysSince(inv.date)} days` : ''}
-                        </TableCell>
+            <ShowMore rows={invoices}>
+              {(visibleInvoices, more) => (
+                <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Invoice</TableHead>
+                        <TableHead>Supplier inv.</TableHead>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Items</TableHead>
+                        <TableHead className="text-right">Total</TableHead>
+                        <TableHead className="text-right">Paid (oldest first)</TableHead>
+                        <TableHead className="text-right">Still owed</TableHead>
+                        <TableHead className="text-right">Age</TableHead>
                       </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                    </TableHeader>
+                    <TableBody>
+                      {dueById.has('opening') && (
+                        <TableRow className="bg-muted/30">
+                          <TableCell colSpan={4} className="font-medium">
+                            Opening balance
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{rs(dueById.get('opening')!.total)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{rs(dueById.get('opening')!.paid)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{rs(dueById.get('opening')!.remaining)}</TableCell>
+                          <TableCell />
+                        </TableRow>
+                      )}
+                      {visibleInvoices.map((inv) => {
+                        const due = dueById.get(inv.id);
+                        const scooters = inv.lines.filter((l) => l.kind === 'model').reduce((t, l) => t + l.qty, 0);
+                        const parts = inv.lines.filter((l) => l.kind === 'part').reduce((t, l) => t + l.qty, 0);
+                        return (
+                          <TableRow key={inv.id} className={cn('cursor-pointer', inv.status === 'cancelled' && 'text-muted-foreground line-through')} onClick={() => navigate(`/purchases/${inv.id}`)}>
+                            <TableCell className="font-mono text-xs">{inv.number}</TableCell>
+                            <TableCell className="text-xs">{inv.supplierInvoiceNo || '-'}</TableCell>
+                            <TableCell className="whitespace-nowrap">{fmtDate(inv.date)}</TableCell>
+                            <TableCell className="whitespace-nowrap text-xs">
+                              {[scooters && `${scooters} scooter${scooters > 1 ? 's' : ''}`, parts && `${parts} parts`].filter(Boolean).join(', ') || '-'}
+                              {inv.status === 'cancelled' && ' (cancelled)'}
+                            </TableCell>
+                            <TableCell className="text-right tabular-nums">{rs(inv.total)}</TableCell>
+                            <TableCell className="text-right tabular-nums">{due ? rs(due.paid) : '-'}</TableCell>
+                            <TableCell className={cn('text-right font-medium tabular-nums', (due?.remaining || 0) > 0.5 && 'text-destructive')}>
+                              {due ? (due.remaining > 0.5 ? rs(due.remaining) : 'Paid') : '-'}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap text-right text-xs">
+                              {due && due.remaining > 0.5 ? `${daysSince(inv.date)} days` : ''}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                  {more}
+                </div>
+              )}
+            </ShowMore>
           )}
         </TabsContent>
 
@@ -277,56 +283,61 @@ export default function SupplierDetail() {
           {payments.length === 0 ? (
             <EmptyState title="No payments yet" />
           ) : (
-            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Voucher</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Method</TableHead>
-                    <TableHead>Invoice</TableHead>
-                    <TableHead className="text-right">Amount</TableHead>
-                    <TableHead>By</TableHead>
-                    <TableHead />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {payments.map((p) => {
-                    const reversed = derived.reversedIds.has(p.id);
-                    const original = p.reversalOfId ? derived.paymentById.get(p.reversalOfId) : undefined;
-                    const inv = p.purchaseInvoiceId ? derived.purchaseById.get(p.purchaseInvoiceId) : undefined;
-                    return (
-                      <TableRow key={p.id} className={cn(reversed && 'text-muted-foreground line-through', p.reversalOfId && 'text-destructive')}>
-                        <TableCell className="font-mono text-xs">{p.receiptNo}</TableCell>
-                        <TableCell className="whitespace-nowrap">{fmtDateTime(p.date)}</TableCell>
-                        <TableCell className="text-xs">
-                          {p.reversalOfId ? `Reversal of ${original?.receiptNo || ''}` : PAYMENT_KIND_LABEL[p.kind]}
-                          {reversed && (
-                            <Badge variant="outline" className="ml-1">
-                              Reversed
-                            </Badge>
-                          )}
-                          {p.note && <div className="text-muted-foreground">{p.note}</div>}
-                        </TableCell>
-                        <TableCell className="text-xs">{methodsText(p)}</TableCell>
-                        <TableCell className="font-mono text-xs">{inv?.number || '-'}</TableCell>
-                        <TableCell className="text-right font-medium tabular-nums">{rs(p.amount)}</TableCell>
-                        <TableCell className="text-xs">{p.userName}</TableCell>
-                        <TableCell className="whitespace-nowrap text-right">
-                          <ReceiptPrintButton payment={p} size="icon" />
-                          {can.reversePayment && !p.reversalOfId && !reversed && (
-                            <Button variant="ghost" size="icon" title="Reverse" onClick={() => setReversing(p)}>
-                              <RotateCcw className="h-4 w-4" />
-                            </Button>
-                          )}
-                        </TableCell>
+            <ShowMore rows={payments}>
+              {(visiblePayments, more) => (
+                <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Voucher</TableHead>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Type</TableHead>
+                        <TableHead>Method</TableHead>
+                        <TableHead>Invoice</TableHead>
+                        <TableHead className="text-right">Amount</TableHead>
+                        <TableHead>By</TableHead>
+                        <TableHead />
                       </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                    </TableHeader>
+                    <TableBody>
+                      {visiblePayments.map((p) => {
+                        const reversed = derived.reversedIds.has(p.id);
+                        const original = p.reversalOfId ? derived.paymentById.get(p.reversalOfId) : undefined;
+                        const inv = p.purchaseInvoiceId ? derived.purchaseById.get(p.purchaseInvoiceId) : undefined;
+                        return (
+                          <TableRow key={p.id} className={cn(reversed && 'text-muted-foreground line-through', p.reversalOfId && 'text-destructive')}>
+                            <TableCell className="font-mono text-xs">{p.receiptNo}</TableCell>
+                            <TableCell className="whitespace-nowrap">{fmtDateTime(p.date)}</TableCell>
+                            <TableCell className="text-xs">
+                              {p.reversalOfId ? `Reversal of ${original?.receiptNo || ''}` : PAYMENT_KIND_LABEL[p.kind]}
+                              {reversed && (
+                                <Badge variant="outline" className="ml-1">
+                                  Reversed
+                                </Badge>
+                              )}
+                              {p.note && <div className="text-muted-foreground">{p.note}</div>}
+                            </TableCell>
+                            <TableCell className="text-xs">{methodsText(p)}</TableCell>
+                            <TableCell className="font-mono text-xs">{inv?.number || '-'}</TableCell>
+                            <TableCell className="text-right font-medium tabular-nums">{rs(p.amount)}</TableCell>
+                            <TableCell className="text-xs">{p.userName}</TableCell>
+                            <TableCell className="whitespace-nowrap text-right">
+                              <ReceiptPrintButton payment={p} size="icon" />
+                              {can.reversePayment && !p.reversalOfId && !reversed && (
+                                <Button variant="ghost" size="icon" title="Reverse" onClick={() => setReversing(p)}>
+                                  <RotateCcw className="h-4 w-4" />
+                                </Button>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                  {more}
+                </div>
+              )}
+            </ShowMore>
           )}
         </TabsContent>
       </Tabs>

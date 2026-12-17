@@ -17,6 +17,9 @@ import type { PaymentSplit, Supplier } from '@/types/showroom';
 import { EmptyState, Field, NumberInput } from '../common';
 import { PaymentSplitsEditor, defaultSplit, splitsTotal } from '../PaymentSplitsEditor';
 
+/** Ledger lines drawn at a time (the latest ones). */
+const LEDGER_PAGE = 200;
+
 export type StatementRow = LedgerEntry & { balance: number; isOpening?: boolean };
 
 /**
@@ -54,6 +57,12 @@ export function LedgerStatement({ book, ownerId, partyName }: { book: Exclude<Le
     }
     return [...out, ...inRange];
   }, [derived, book, ownerId, from, to]);
+
+  // Years of entries are slow to draw: the latest ones are shown (they end on the closing balance),
+  // with a button for earlier ones. Totals, print, CSV and Excel use every entry.
+  const [shownCount, setShownCount] = useState(LEDGER_PAGE);
+  const earlier = Math.max(0, rows.length - shownCount);
+  const shownRows = earlier ? rows.slice(earlier) : rows;
 
   const closing = rows.length ? rows[rows.length - 1].balance : 0;
   const totalDebit = round2(rows.reduce((t, r) => t + r.debit, 0));
@@ -135,6 +144,13 @@ export function LedgerStatement({ book, ownerId, partyName }: { book: Exclude<Le
         <EmptyState title="No ledger entries" />
       ) : (
         <div className="overflow-x-auto rounded-lg border">
+          {earlier > 0 && (
+            <div className="border-b p-2 text-center">
+              <Button variant="ghost" size="sm" onClick={() => setShownCount((n) => n + LEDGER_PAGE)}>
+                Show earlier entries ({earlier} more)
+              </Button>
+            </div>
+          )}
           <Table>
             <TableHeader>
               <TableRow>
@@ -147,7 +163,7 @@ export function LedgerStatement({ book, ownerId, partyName }: { book: Exclude<Le
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((r) => (
+              {shownRows.map((r) => (
                 <TableRow key={r.id} className={cn(r.isOpening && 'bg-muted/40 font-medium')}>
                   <TableCell className="whitespace-nowrap">{fmtDate(r.day)}</TableCell>
                   <TableCell className="whitespace-nowrap font-mono text-xs">{r.ref}</TableCell>

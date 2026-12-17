@@ -80,10 +80,25 @@ export async function auditPage(f: AuditFilter, limit: number): Promise<{ rows: 
   return { rows: rows.slice(0, limit), more: rows.length > limit };
 }
 
+/**
+ * The different values of one index, in order. It jumps from each value straight to the next one
+ * instead of walking every entry: the browser's own "unique keys" walk reads all of them, which
+ * took about 0.4 s per list with three years of history and held up opening the Activity log.
+ */
+async function distinctValues(index: string): Promise<string[]> {
+  const out: string[] = [];
+  // '' is the smallest text key; numbers and dates sort before it, lists after all text.
+  let next = (await table().where(index).aboveOrEqual('').limit(1).keys())[0];
+  while (typeof next === 'string') {
+    if (next) out.push(next);
+    next = (await table().where(index).above(next).limit(1).keys())[0];
+  }
+  return out;
+}
+
 /** The users, record types and actions that appear in the log (for the filter lists). */
 export async function auditFacets(): Promise<{ users: string[]; entities: string[]; actions: string[] }> {
-  const keys = async (index: string) => ((await table().orderBy(index).uniqueKeys()) as unknown as string[]).filter((k) => typeof k === 'string' && k);
-  const [users, entities, actions] = await Promise.all([keys('userName'), keys('entity'), keys('action')]);
+  const [users, entities, actions] = await Promise.all([distinctValues('userName'), distinctValues('entity'), distinctValues('action')]);
   return { users, entities, actions };
 }
 

@@ -127,11 +127,14 @@ export default function Installments() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [derived]);
 
-  const dueToday = open.filter((r) => r.fin.state === 'due_today');
-  const overdue = open.filter((r) => r.fin.state === 'overdue').sort((a, b) => b.fin.daysLate - a.fin.daysLate);
+  const dueToday = useMemo(() => open.filter((r) => r.fin.state === 'due_today'), [open]);
+  const overdue = useMemo(() => open.filter((r) => r.fin.state === 'overdue').sort((a, b) => b.fin.daysLate - a.fin.daysLate), [open]);
   // Collect now: the latest first, then those due today.
   const now = useMemo(() => [...overdue, ...dueToday], [overdue, dueToday]);
-  const week = open.filter((r) => r.fin.state === 'overdue' || (r.inst.dueDate >= today && r.inst.dueDate <= weekEnd));
+  const week = useMemo(
+    () => open.filter((r) => r.fin.state === 'overdue' || (r.inst.dueDate >= today && r.inst.dueDate <= weekEnd)),
+    [open, today, weekEnd]
+  );
   const upcoming = useMemo(() => {
     // The next unpaid installment of each plan that is not yet due.
     const seen = new Set<string>();
@@ -332,55 +335,60 @@ export default function Installments() {
           {promised.length === 0 ? (
             <EmptyState title="No promised payments" />
           ) : (
-            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Customer</TableHead>
-                    <TableHead>Scooter</TableHead>
-                    <TableHead>Promised date</TableHead>
-                    <TableHead className="text-right">To collect</TableHead>
-                    <TableHead />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {promised.map((r) => {
-                    const late = (r.sale.promisedDate || '') < today;
-                    const gap = r.sale.promisedDate ? daysBetween(today, r.sale.promisedDate) : 0;
-                    const pill = late
-                      ? `${-gap} day${gap === -1 ? '' : 's'} late`
-                      : gap === 0
-                        ? 'Today'
-                        : gap === 1
-                          ? 'Tomorrow'
-                          : `In ${gap} days`;
-                    return (
-                      <TableRow key={r.sale.id}>
-                        <TableCell>
-                          <CustomerCell customer={r.customer} sub={r.customer?.phone} />
-                        </TableCell>
-                        <TableCell>
-                          <div className="max-w-[240px] truncate font-medium">{r.model}</div>
-                          <Link to={`/sales/${r.sale.id}`} className="text-[13px] text-muted-foreground hover:text-primary">
-                            Sale {r.sale.number}
-                          </Link>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          <DuePill tone={late ? 'bad' : gap === 0 ? 'warn' : 'muted'}>{pill}</DuePill>
-                          <div className="mt-1 text-[13px] text-muted-foreground">{fmtDate(r.sale.promisedDate)}</div>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-right text-[16px] font-bold tabular-nums">{rs(r.fin.balance)}</TableCell>
-                        <TableCell className="whitespace-nowrap text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            {can.receivePayments && <CollectButton onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })} />}
-                          </div>
-                        </TableCell>
+            <ShowMore rows={promised}>
+              {(visiblePromised, more) => (
+                <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Customer</TableHead>
+                        <TableHead>Scooter</TableHead>
+                        <TableHead>Promised date</TableHead>
+                        <TableHead className="text-right">To collect</TableHead>
+                        <TableHead />
                       </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                    </TableHeader>
+                    <TableBody>
+                      {visiblePromised.map((r) => {
+                        const late = (r.sale.promisedDate || '') < today;
+                        const gap = r.sale.promisedDate ? daysBetween(today, r.sale.promisedDate) : 0;
+                        const pill = late
+                          ? `${-gap} day${gap === -1 ? '' : 's'} late`
+                          : gap === 0
+                            ? 'Today'
+                            : gap === 1
+                              ? 'Tomorrow'
+                              : `In ${gap} days`;
+                        return (
+                          <TableRow key={r.sale.id}>
+                            <TableCell>
+                              <CustomerCell customer={r.customer} sub={r.customer?.phone} />
+                            </TableCell>
+                            <TableCell>
+                              <div className="max-w-[240px] truncate font-medium">{r.model}</div>
+                              <Link to={`/sales/${r.sale.id}`} className="text-[13px] text-muted-foreground hover:text-primary">
+                                Sale {r.sale.number}
+                              </Link>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              <DuePill tone={late ? 'bad' : gap === 0 ? 'warn' : 'muted'}>{pill}</DuePill>
+                              <div className="mt-1 text-[13px] text-muted-foreground">{fmtDate(r.sale.promisedDate)}</div>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap text-right text-[16px] font-bold tabular-nums">{rs(r.fin.balance)}</TableCell>
+                            <TableCell className="whitespace-nowrap text-right">
+                              <div className="flex items-center justify-end gap-1">
+                                {can.receivePayments && <CollectButton onClick={() => setCollect({ customerId: r.sale.customerId, saleId: r.sale.id })} />}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                  {more}
+                </div>
+              )}
+            </ShowMore>
           )}
         </TabsContent>
 
@@ -388,79 +396,84 @@ export default function Installments() {
           {plans.length === 0 ? (
             <EmptyState title="No installment plans yet" />
           ) : (
-            <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Customer</TableHead>
-                    <TableHead>Scooter</TableHead>
-                    <TableHead>Plan</TableHead>
-                    <TableHead>Paid</TableHead>
-                    <TableHead className="text-right">Still to pay</TableHead>
-                    <TableHead>Next due</TableHead>
-                    <TableHead />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {plans.map((p) => {
-                    const plan = p.sale.plan!;
-                    const lastDue = addPeriods(plan.firstDueDate, plan.count - 1, plan.frequency);
-                    const owes = p.fin.balance > 0.5 && p.sale.status !== 'returned';
-                    return (
-                      <TableRow key={p.sale.id}>
-                        <TableCell>
-                          <CustomerCell
-                            customer={p.customer}
-                            sub={
-                              <Link to={`/sales/${p.sale.id}`} className="hover:text-primary">
-                                Sale {p.sale.number}
-                              </Link>
-                            }
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <div className="max-w-[220px] truncate font-medium">{p.model}</div>
-                        </TableCell>
-                        <TableCell className="min-w-[180px]">
-                          {plan.count} × {rs(plan.installmentAmount)} {plan.frequency === 'weekly' ? 'weekly' : 'monthly'}
-                          <div className="text-[13px] text-muted-foreground">
-                            {fmtDate(plan.firstDueDate)} → {fmtDate(lastDue)}
-                          </div>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          {/* How much of the plan is paid: a short bar and the count. */}
-                          <div className="flex items-center gap-2.5">
-                            <span className="block h-1.5 w-12 overflow-hidden rounded-full bg-muted">
-                              <span className="block h-full rounded-full bg-success" style={{ width: `${p.count ? Math.round((p.paidCount / p.count) * 100) : 0}%` }} />
-                            </span>
-                            <span className="text-[13.5px] tabular-nums">
-                              <span className="font-semibold">{p.paidCount}</span>
-                              <span className="text-muted-foreground"> of {p.count}</span>
-                            </span>
-                          </div>
-                        </TableCell>
-                        <TableCell className={cn('text-right font-bold tabular-nums', owes && 'text-destructive')}>{rs(p.fin.balance)}</TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          {p.next ? fmtDate(p.next.dueDate) : '-'}
-                          {p.overdueCount > 0 && (
-                            <div className="mt-1">
-                              <DuePill tone="bad">{p.overdueCount} late</DuePill>
-                            </div>
-                          )}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-right">
-                          {owes && can.receivePayments ? (
-                            <CollectButton onClick={() => setCollect({ customerId: p.sale.customerId, saleId: p.sale.id })} />
-                          ) : (
-                            <SaleStatusBadge status={p.fin.status} />
-                          )}
-                        </TableCell>
+            <ShowMore rows={plans}>
+              {(visiblePlans, more) => (
+                <div className="overflow-x-auto rounded-xl border bg-card shadow-card">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Customer</TableHead>
+                        <TableHead>Scooter</TableHead>
+                        <TableHead>Plan</TableHead>
+                        <TableHead>Paid</TableHead>
+                        <TableHead className="text-right">Still to pay</TableHead>
+                        <TableHead>Next due</TableHead>
+                        <TableHead />
                       </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                    </TableHeader>
+                    <TableBody>
+                      {visiblePlans.map((p) => {
+                        const plan = p.sale.plan!;
+                        const lastDue = addPeriods(plan.firstDueDate, plan.count - 1, plan.frequency);
+                        const owes = p.fin.balance > 0.5 && p.sale.status !== 'returned';
+                        return (
+                          <TableRow key={p.sale.id}>
+                            <TableCell>
+                              <CustomerCell
+                                customer={p.customer}
+                                sub={
+                                  <Link to={`/sales/${p.sale.id}`} className="hover:text-primary">
+                                    Sale {p.sale.number}
+                                  </Link>
+                                }
+                              />
+                            </TableCell>
+                            <TableCell>
+                              <div className="max-w-[220px] truncate font-medium">{p.model}</div>
+                            </TableCell>
+                            <TableCell className="min-w-[180px]">
+                              {plan.count} × {rs(plan.installmentAmount)} {plan.frequency === 'weekly' ? 'weekly' : 'monthly'}
+                              <div className="text-[13px] text-muted-foreground">
+                                {fmtDate(plan.firstDueDate)} → {fmtDate(lastDue)}
+                              </div>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              {/* How much of the plan is paid: a short bar and the count. */}
+                              <div className="flex items-center gap-2.5">
+                                <span className="block h-1.5 w-12 overflow-hidden rounded-full bg-muted">
+                                  <span className="block h-full rounded-full bg-success" style={{ width: `${p.count ? Math.round((p.paidCount / p.count) * 100) : 0}%` }} />
+                                </span>
+                                <span className="text-[13.5px] tabular-nums">
+                                  <span className="font-semibold">{p.paidCount}</span>
+                                  <span className="text-muted-foreground"> of {p.count}</span>
+                                </span>
+                              </div>
+                            </TableCell>
+                            <TableCell className={cn('text-right font-bold tabular-nums', owes && 'text-destructive')}>{rs(p.fin.balance)}</TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              {p.next ? fmtDate(p.next.dueDate) : '-'}
+                              {p.overdueCount > 0 && (
+                                <div className="mt-1">
+                                  <DuePill tone="bad">{p.overdueCount} late</DuePill>
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap text-right">
+                              {owes && can.receivePayments ? (
+                                <CollectButton onClick={() => setCollect({ customerId: p.sale.customerId, saleId: p.sale.id })} />
+                              ) : (
+                                <SaleStatusBadge status={p.fin.status} />
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                  {more}
+                </div>
+              )}
+            </ShowMore>
           )}
         </TabsContent>
       </Tabs>

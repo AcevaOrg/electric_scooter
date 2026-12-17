@@ -40,6 +40,10 @@ const pages = {
   Settings: () => import('./pages/Settings'),
   DataCheck: () => import('./pages/DataCheck'),
 };
+// The app opens on the dashboard: its code is fetched while the data is being read from disk,
+// instead of after (the same import is reused when the page is drawn).
+if (/^(#\/?(dashboard|login)?)?([?]|$)/.test(window.location.hash)) void pages.Dashboard().catch(() => undefined);
+
 const Dashboard = lazy(pages.Dashboard);
 const NewSale = lazy(pages.NewSale);
 const Sales = lazy(pages.Sales);

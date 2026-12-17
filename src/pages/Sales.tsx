@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ALL_BRANCHES, Avatar, BranchSelect, EmptyState, Page, PageHeader, SaleStatusBadge, StatTile, inBranch } from '@/components/showroom/common';
+import { useShowMore } from '@/components/showroom/showMore';
 import { useShowroom } from '@/contexts/useShowroom';
 import { useAuth } from '@/contexts/useAuth';
 import { PAYMENT_MODE_LABEL, isDelivered, revenueDate, daysOf } from '@/lib/showroom/derive';
@@ -29,7 +30,6 @@ function presetRange(p: Preset): { from: string; to: string } {
   return { from: '', to: '' };
 }
 
-const PAGE_SIZE = 200;
 
 export default function Sales() {
   const { data, derived, branchId } = useShowroom();
@@ -47,7 +47,6 @@ export default function Sales() {
   const [range, setRange] = useState(() => presetRange(params.get('tab') === 'booked' || params.get('tab') === 'due' ? 'all' : 'month'));
   const [branch, setBranch] = useState(ALL_BRANCHES);
   const [salesperson, setSalesperson] = useState('all');
-  const [limit, setLimit] = useState(PAGE_SIZE);
 
   // A branch that no longer exists falls back to the user's own branch.
   const effectiveBranch = branch === ALL_BRANCHES || derived.branchById.has(branch) ? branch : branchId;
@@ -95,6 +94,7 @@ export default function Sales() {
     return list.sort((a, b) => cmpText(saleDay(b), saleDay(a)) || cmpText(b.number, a.number));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, tab, query, derived]);
+  const { visible, more } = useShowMore(rows);
 
   // Summary over the date range, branch and salesperson (not the tab or search).
   const summary = useMemo(() => {
@@ -255,7 +255,7 @@ export default function Sales() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.slice(0, limit).map((s) => {
+                {visible.map((s) => {
                   const fin = derived.saleFin.get(s.id);
                   const c = derived.customerById.get(s.customerId);
                   const unitLine = s.lines.find((l) => l.kind === 'unit');
@@ -302,13 +302,7 @@ export default function Sales() {
               </TableBody>
             </Table>
           </div>
-          {rows.length > limit && (
-            <div className="border-t p-3 text-center">
-              <Button variant="ghost" size="sm" onClick={() => setLimit((l) => l + PAGE_SIZE)}>
-                Show more ({rows.length - limit} more)
-              </Button>
-            </div>
-          )}
+          {more}
         </Card>
       )}
     </Page>
