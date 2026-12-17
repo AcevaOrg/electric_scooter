@@ -59,6 +59,7 @@ export function SaleDocsMenu({ sale, size = 'sm', variant = 'outline' }: { sale:
   const { derived } = useShowroom();
   const delivered = isDelivered(sale) && sale.status !== 'returned';
   const hasUnit = sale.lines.some((l) => l.kind === 'unit' && l.unitId);
+  const scooterCount = sale.lines.filter((l) => l.kind === 'unit').length;
   const paid = derived.saleFin.get(sale.id)?.status === 'paid';
   const go = (doc: SaleDoc) => printSaleDoc(p.ctx, sale, doc);
   return (
@@ -71,7 +72,9 @@ export function SaleDocsMenu({ sale, size = 'sm', variant = 'outline' }: { sale:
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuItem onSelect={() => go('invoice')}>{sale.status === 'booked' ? 'Booking receipt' : 'Sale invoice'}</DropdownMenuItem>
         {delivered && hasUnit && <DropdownMenuItem onSelect={() => go('delivery')}>Delivery note</DropdownMenuItem>}
-        {delivered && hasUnit && <DropdownMenuItem onSelect={() => go('warranty')}>Warranty card</DropdownMenuItem>}
+        {delivered && hasUnit && (
+          <DropdownMenuItem onSelect={() => go('warranty')}>{scooterCount > 1 ? `Warranty cards (one per scooter)` : 'Warranty card'}</DropdownMenuItem>
+        )}
         {sale.plan && <DropdownMenuItem onSelect={() => go('schedule')}>Installment schedule card</DropdownMenuItem>}
         {delivered && paid && hasUnit && <DropdownMenuItem onSelect={() => go('certificate')}>Paid-in-full certificate</DropdownMenuItem>}
         <PrefsItems {...p} />

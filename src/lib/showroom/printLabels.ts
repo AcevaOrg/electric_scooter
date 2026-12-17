@@ -30,6 +30,8 @@ const LABELS = {
   address: ['Address', 'پتہ'],
   salesperson: ['Salesperson', 'سیلز پرسن'],
   scooter: ['Scooter details', 'سکوٹر کی تفصیل'],
+  scooters: ['Scooters', 'سکوٹرز'],
+  chosenAtDelivery: ['Chosen at delivery', 'ڈیلیوری پر منتخب ہوگا'],
   model: ['Model', 'ماڈل'],
   color: ['Colour', 'رنگ'],
   motorNo: ['Motor No.', 'موٹر نمبر'],
@@ -103,13 +105,25 @@ const LABELS = {
     'I have received the scooter and items above in good condition, with keys and documents.',
     'میں نے اوپر درج سکوٹر اور اشیاء، چابیوں اور کاغذات سمیت، درست حالت میں وصول کر لی ہیں۔',
   ],
+  deliveryConfirmMany: [
+    'I have received the scooters and items above in good condition, with keys and documents.',
+    'میں نے اوپر درج تمام سکوٹر اور اشیاء، چابیوں اور کاغذات سمیت، درست حالت میں وصول کر لی ہیں۔',
+  ],
   certificateText: [
     'This is to certify that {name} has paid the full price of the scooter below. No amount is due on this sale.',
     'تصدیق کی جاتی ہے کہ {name} نے نیچے درج سکوٹر کی پوری قیمت ادا کر دی ہے۔ اس سیل پر کوئی رقم واجب الادا نہیں۔',
   ],
+  certificateTextMany: [
+    'This is to certify that {name} has paid the full price of the scooters below. No amount is due on this sale.',
+    'تصدیق کی جاتی ہے کہ {name} نے نیچے درج تمام سکوٹروں کی پوری قیمت ادا کر دی ہے۔ اس سیل پر کوئی رقم واجب الادا نہیں۔',
+  ],
   bookingNote: [
     'The booked scooter is held for the customer until delivery. Balance is payable on delivery.',
     'بک شدہ سکوٹر ڈیلیوری تک گاہک کے لیے محفوظ ہے۔ بقایا رقم ڈیلیوری پر ادا ہوگی۔',
+  ],
+  bookingNoteMany: [
+    'The booked scooters are held for the customer until delivery. Balance is payable on delivery.',
+    'بک شدہ تمام سکوٹر ڈیلیوری تک گاہک کے لیے محفوظ ہیں۔ بقایا رقم ڈیلیوری پر ادا ہوگی۔',
   ],
   promisedDate: ['Promised date for balance', 'بقایا کی ادائیگی کی تاریخ'],
   registration: ['Registration fee', 'رجسٹریشن فیس'],

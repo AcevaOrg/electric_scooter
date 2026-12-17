@@ -99,9 +99,10 @@ export function SalesRegisterReport({ range, branch, period }: Props) {
     { header: 'Sales value', value: (r) => r.value, format: 'money', total: s('value') },
     { header: 'Paid', value: (r) => r.paid, format: 'money', total: s('paid') },
     { header: 'Still to pay', value: (r) => r.balance, format: 'money', total: s('balance') },
-    { header: 'Sales', value: (r) => r.count, format: 'number', total: s('count'), extra: true },
+    // By model, a sale of two different models counts under both, so these counts are not added up.
+    { header: 'Sales', value: (r) => r.count, format: 'number', total: view === 'model' ? undefined : s('count'), extra: true },
     { header: 'Discount', value: (r) => r.discount, format: 'money', total: s('discount'), extra: true },
-    { header: 'Returned', value: (r) => r.returned, format: 'number', total: s('returned'), extra: true },
+    { header: 'Returned', value: (r) => r.returned, format: 'number', total: view === 'model' ? undefined : s('returned'), extra: true },
   ];
   return (
     <ReportTable

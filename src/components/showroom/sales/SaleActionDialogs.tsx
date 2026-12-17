@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -23,22 +24,25 @@ import { ScooterCard } from './ScooterCard';
 
 type DeliverMode = 'full' | 'partial' | 'installment';
 
-/** Hand over a booked scooter: the booking becomes a sale (full, partial or installments). */
+/**
+ * Hand over the booked scooters: the booking becomes a sale (full, partial or installments). Each
+ * scooter line needs a scooter: the one booked, or one chosen now (a booking by model has none yet).
+ */
 export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { derived, settings, accounts, deliverBooking, fresh } = useShowroom();
   const withWarnings = useWithWarnings();
   const { ctx } = usePrintCtx();
   const fin = derived.saleFin.get(sale.id);
-  const unitLine = sale.lines.find((l) => l.kind === 'unit');
-  const bookedUnit = unitLine?.unitId ? derived.unitById.get(unitLine.unitId) : undefined;
-  const modelId = unitLine?.modelId || sale.bookingModelId;
-  const model = modelId ? derived.modelById.get(modelId) : undefined;
+  const bookedLines = useMemo(() => sale.lines.filter((l) => l.kind === 'unit'), [sale.lines]);
+  const many = bookedLines.length > 1;
 
-  const [pickedUnitId, setPickedUnitId] = useState('');
+  // Line id -> scooter chosen now; 'pick' while its search box is open.
+  const [picked, setPicked] = useState<Record<string, string>>({});
   const [mode, setMode] = useState<DeliverMode>('full');
   const [plan, setPlan] = useState<PlanState>(() => defaultPlanState(settings));
   const [promisedDate, setPromisedDate] = useState('');
   const [regOn, setRegOn] = useState(false);
+  const [regSkip, setRegSkip] = useState<string[]>([]);
   const [regFee, setRegFee] = useState(settings.registrationFee || 0);
   const [plateCharge, setPlateCharge] = useState(settings.plateCharge || 0);
   const [splits, setSplits] = useState<PaymentSplit[]>([]);
@@ -47,11 +51,12 @@ export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale;
 
   useEffect(() => {
     if (!open) return;
-    setPickedUnitId('');
+    setPicked({});
     setMode('full');
     setPlan(defaultPlanState(settings));
     setPromisedDate('');
     setRegOn(false);
+    setRegSkip([]);
     setRegFee(settings.registrationFee || 0);
     setPlateCharge(settings.plateCharge || 0);
     setSplits([defaultSplit(accounts, 0)]);
@@ -60,9 +65,18 @@ export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const unit = pickedUnitId ? derived.unitById.get(pickedUnitId) : bookedUnit;
+  /** The scooter each line will hand over (undefined: still to be chosen). */
+  const unitFor = (lineId: string) => {
+    const l = bookedLines.find((x) => x.id === lineId);
+    const p = picked[lineId];
+    if (p === 'pick') return undefined;
+    return p ? derived.unitById.get(p) : l?.unitId ? derived.unitById.get(l.unitId) : undefined;
+  };
+  const chosenIds = bookedLines.map((l) => unitFor(l.id)?.id).filter((x): x is string => !!x);
+  const allChosen = chosenIds.length === bookedLines.length;
+  const regLines = bookedLines.filter((l) => !regSkip.includes(l.id));
   const paid = fin?.paid || 0;
-  const regAdd = regOn && !sale.registrationId ? round2((regFee || 0) + (plateCharge || 0)) : 0;
+  const regAdd = regOn && !sale.registrationId ? round2(((regFee || 0) + (plateCharge || 0)) * regLines.length) : 0;
   const base = round2(sale.total + regAdd);
   const planPrice = round2(base - paid);
   const preview = mode === 'installment' ? planPreviewOf(plan, planPrice) : null;
@@ -77,20 +91,26 @@ export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale;
   }, [target, touched, open, accounts]);
 
   const submit = async () => {
-    if (!unit) {
-      toast.error('Scan the scooter to deliver.');
+    if (!allChosen) {
+      toast.error(many ? 'Choose a scooter for every line (scan the chassis numbers).' : 'Scan the scooter to deliver.');
       return;
     }
+    if (regOn && !sale.registrationId && !regLines.length) {
+      toast.error('Tick the scooters to register, or turn registration off.');
+      return;
+    }
+    const units: Record<string, string> = {};
+    for (const l of bookedLines) units[l.id] = unitFor(l.id)!.id;
     setBusy(true);
     try {
       const r = await withWarnings((confirmed) =>
         deliverBooking(sale.id, {
-          unitId: unit.id,
+          units,
           paymentMode: mode,
           plan: mode === 'installment' ? toPlanInput(plan, planPrice) : undefined,
           promisedDate: mode === 'partial' ? promisedDate || undefined : undefined,
           payment: { splits },
-          registration: regOn && !sale.registrationId ? { registrationFee: regFee, plateCharge } : undefined,
+          registration: regOn && !sale.registrationId ? { registrationFee: regFee, plateCharge, lineIds: regLines.map((l) => l.id) } : undefined,
           confirmed,
         })
       );
@@ -125,33 +145,43 @@ export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale;
         </DialogHeader>
 
         <div className="space-y-4">
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Scooter</p>
-            {unit ? (
-              <div className="space-y-2">
-                <ScooterCard unit={unit} showStatus={false} link={false} />
-                <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setPickedUnitId('pick')}>
-                  {bookedUnit && !pickedUnitId ? 'Deliver a different scooter of this model' : 'Choose another scooter'}
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <UnitScanInput
-                  statuses={['in_stock']}
-                  modelId={modelId}
-                  onSelect={(u) => setPickedUnitId(u.id)}
-                  browse
-                  placeholder={`Click to choose a ${model ? `${model.brand} ${model.name}` : 'scooter'} in stock, or scan it`}
-                />
-                {sale.bookingColor && <p className="text-xs text-muted-foreground">Booked colour: {sale.bookingColor}</p>}
-                {bookedUnit && (
-                  <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setPickedUnitId('')}>
-                    Keep the booked scooter ({bookedUnit.chassisNo})
-                  </Button>
+          {bookedLines.map((l, i) => {
+            const bookedUnit = l.unitId ? derived.unitById.get(l.unitId) : undefined;
+            const unit = unitFor(l.id);
+            const modelId = l.modelId || sale.bookingModelId;
+            const model = modelId ? derived.modelById.get(modelId) : undefined;
+            const color = l.color || (i === 0 ? sale.bookingColor : undefined);
+            return (
+              <div key={l.id} className="space-y-2">
+                <p className="text-sm font-medium">{many ? `Scooter ${i + 1} of ${bookedLines.length}` : 'Scooter'}</p>
+                {unit ? (
+                  <div className="space-y-2">
+                    <ScooterCard unit={unit} showStatus={false} link={false} />
+                    <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setPicked((p) => ({ ...p, [l.id]: 'pick' }))}>
+                      {bookedUnit && !picked[l.id] ? 'Deliver a different scooter of this model' : 'Choose another scooter'}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <UnitScanInput
+                      statuses={['in_stock']}
+                      modelId={modelId}
+                      excludeIds={chosenIds}
+                      onSelect={(u) => setPicked((p) => ({ ...p, [l.id]: u.id }))}
+                      browse
+                      placeholder={`Click to choose a ${model ? `${model.brand} ${model.name}` : 'scooter'} in stock, or scan it`}
+                    />
+                    {color && <p className="text-xs text-muted-foreground">Booked colour: {color}</p>}
+                    {bookedUnit && (
+                      <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setPicked((p) => ({ ...p, [l.id]: '' }))}>
+                        Keep the booked scooter ({bookedUnit.chassisNo})
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
+            );
+          })}
 
           <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
             {(['full', 'partial', 'installment'] as DeliverMode[]).map((m) => (
@@ -177,12 +207,32 @@ export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale;
               </label>
               {regOn && (
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Registration fee">
+                  <Field label={many ? 'Registration fee (each)' : 'Registration fee'}>
                     <NumberInput value={regFee} onChange={setRegFee} min={0} />
                   </Field>
-                  <Field label="Number plate">
+                  <Field label={many ? 'Number plate (each)' : 'Number plate'}>
                     <NumberInput value={plateCharge} onChange={setPlateCharge} min={0} />
                   </Field>
+                </div>
+              )}
+              {regOn && many && (
+                <div className="space-y-1.5">
+                  {bookedLines.map((l) => {
+                    const u = unitFor(l.id);
+                    return (
+                      <label key={l.id} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={!regSkip.includes(l.id)}
+                          onCheckedChange={(v) => setRegSkip((s) => (v ? s.filter((x) => x !== l.id) : [...s, l.id]))}
+                        />
+                        {l.description}
+                        {u && <span className="font-mono text-xs text-muted-foreground">{u.chassisNo}</span>}
+                      </label>
+                    );
+                  })}
+                  <p className="text-xs text-muted-foreground">
+                    {regLines.length} × {rs(round2((regFee || 0) + (plateCharge || 0)))} = {rs(regAdd)}
+                  </p>
                 </div>
               )}
             </div>
@@ -235,9 +285,9 @@ export function DeliverBookingDialog({ sale, open, onOpenChange }: { sale: Sale;
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={busy || !unit}>
+          <Button onClick={() => void submit()} disabled={busy || !allChosen}>
             {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Deliver scooter
+            {many ? `Deliver ${bookedLines.length} scooters` : 'Deliver scooter'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -295,7 +345,7 @@ export function CancelBookingDialog({ sale, open, onOpenChange }: { sale: Sale; 
         <DialogHeader>
           <DialogTitle>Cancel booking {sale.number}</DialogTitle>
           <DialogDescription>
-            The booked scooter goes back in stock. Advance received: {rs(paid)}. Refund it now, keep part of it, or leave it as customer credit.
+            {sale.lines.filter((l) => l.kind === 'unit').length > 1 ? 'The booked scooters go back in stock.' : 'The booked scooter goes back in stock.'} Advance received: {rs(paid)}. Refund it now, keep part of it, or leave it as customer credit.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
@@ -389,7 +439,7 @@ export function ReturnSaleDialog({ sale, open, onOpenChange }: { sale: Sale; ope
         <DialogHeader>
           <DialogTitle>Return sale {sale.number}</DialogTitle>
           <DialogDescription>
-            The scooter and parts go back in stock and the sale is closed. The customer has paid {rs(paid)} on this sale (including any trade-in and credit). It is
+            {sale.lines.filter((l) => l.kind === 'unit').length > 1 ? 'All the scooters' : 'The scooter'} and parts go back in stock and the sale is closed. The customer has paid {rs(paid)} on this sale (including any trade-in and credit). It is
             refunded now or kept as customer credit, minus any deduction.
           </DialogDescription>
         </DialogHeader>

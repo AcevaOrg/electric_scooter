@@ -6,7 +6,7 @@
  * boxes change. A sale keeps a copy of the terms it was sold with (on its scooter line), so editing
  * a model later does not change the warranty of scooters already sold.
  */
-import type { Sale, ShowroomSettings, WarrantyTerm } from '@/types/showroom';
+import type { Sale, SaleLine, ShowroomSettings, WarrantyTerm } from '@/types/showroom';
 import { addPeriods } from './installments';
 
 export type WarrantyUnit = 'months' | 'years';
@@ -36,17 +36,33 @@ export function cleanTerms(terms: WarrantyTerm[] | undefined): WarrantyTerm[] {
 }
 
 /**
- * The warranty a sale gave its scooter: the copy saved with the sale, or, for sales saved before
- * copies were kept, the model's current terms.
+ * The warranty a sale gave a scooter: the copy saved with the sale, or, for sales saved before
+ * copies were kept, the model's current terms. A sale can hold several scooters: `unitId` (or else
+ * `modelId`) picks the right one; without them the first scooter is meant.
  */
 export function saleWarrantyTerms(
   sale: Pick<Sale, 'lines' | 'bookingModelId'> | undefined,
   modelById: { get(id: string): { warranty?: WarrantyTerm[] } | undefined },
-  modelId?: string
+  modelId?: string,
+  unitId?: string
 ): WarrantyTerm[] {
-  const line = sale?.lines.find((l) => l.kind === 'unit');
+  const lines = (sale?.lines || []).filter((l) => l.kind === 'unit');
+  const line =
+    (unitId ? lines.find((l) => l.unitId === unitId) : undefined) ||
+    (modelId && lines.length > 1 ? lines.find((l) => l.modelId === modelId) : undefined) ||
+    lines[0];
   if (line?.warranty) return line.warranty;
   return modelById.get(modelId || line?.modelId || sale?.bookingModelId || '')?.warranty || [];
+}
+
+/** The warranty of one scooter line of a sale: its own copy, or the model's terms for old sales. */
+export function lineWarrantyTerms(
+  line: Pick<SaleLine, 'warranty' | 'modelId'> | undefined,
+  modelById: { get(id: string): { warranty?: WarrantyTerm[] } | undefined },
+  fallbackModelId?: string
+): WarrantyTerm[] {
+  if (line?.warranty) return line.warranty;
+  return modelById.get(fallbackModelId || line?.modelId || '')?.warranty || [];
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

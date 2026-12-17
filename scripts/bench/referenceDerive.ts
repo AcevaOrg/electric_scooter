@@ -466,11 +466,14 @@ export function derive(data: ShowroomData, today = todayStr()): Derived {
 }
 
 function saleDescription(s: Sale, models: Map<string, ScooterModel>, units: Map<string, ScooterUnit>): string {
-  const unitLine = s.lines.find((l) => l.kind === 'unit');
-  if (unitLine) {
-    const u = unitLine.unitId ? units.get(unitLine.unitId) : undefined;
-    const m = models.get(unitLine.modelId || u?.modelId || '');
-    return `Sale: ${m ? `${m.brand} ${m.name}` : unitLine.description}${u ? ` (${u.chassisNo})` : ''}`;
+  const unitLines = s.lines.filter((l) => l.kind === 'unit');
+  if (unitLines.length) {
+    const names = unitLines.map((l) => {
+      const u = l.unitId ? units.get(l.unitId) : undefined;
+      const m = models.get(l.modelId || u?.modelId || '');
+      return `${m ? `${m.brand} ${m.name}` : l.description}${u ? ` (${u.chassisNo})` : ''}`;
+    });
+    return unitLines.length > 1 ? `Sale: ${unitLines.length} scooters: ${names.join(', ')}` : `Sale: ${names[0]}`;
   }
   return `Sale: ${s.lines.map((l) => l.description).slice(0, 3).join(', ')}`;
 }

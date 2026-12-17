@@ -33,6 +33,7 @@ import { fillTemplate, openWhatsApp } from '@/lib/showroom/messaging';
 import { REGISTRATION_RULE, registrationGaps } from '@/lib/showroom/validation';
 import { cn } from '@/lib/utils';
 import { RecordActivity } from '@/components/showroom/RecordActivity';
+import { modelText, saleRegistrations, saleScooters, scootersLabel, type SaleScooter } from '@/lib/showroom/saleScooters';
 import type { Payment, PaymentKind, Registration, RegistrationStatus } from '@/types/showroom';
 
 const KIND_LABEL: Record<PaymentKind, string> = {
@@ -82,12 +83,16 @@ export default function SaleDetail() {
   const fin = derived.saleFin.get(sale.id);
   const status = fin?.status || sale.status;
   const customer = derived.customerById.get(sale.customerId);
-  const unitLine = sale.lines.find((l) => l.kind === 'unit');
-  const unit = unitLine?.unitId ? derived.unitById.get(unitLine.unitId) : undefined;
-  const bookedModel = !unit ? derived.modelById.get(unitLine?.modelId || sale.bookingModelId || '') : undefined;
+  // One sale can hold several scooters, each with its own registration.
+  const scooters = saleScooters(sale, derived);
+  const many = scooters.length > 1;
   const installments = derived.installmentsBySale.get(sale.id) || [];
   const tradeIn = sale.tradeInId ? data.trade_ins.find((t) => t.id === sale.tradeInId) : undefined;
-  const registration = data.registrations.find((r) => !r.isDeleted && (r.id === sale.registrationId || r.saleId === sale.id));
+  const registrations = saleRegistrations(sale, data.registrations);
+  const scooterOfRegistration = (r: Registration) => {
+    const s = scooters.find((x) => x.line.registrationId === r.id) || (r.unitId ? scooters.find((x) => x.unit?.id === r.unitId) : undefined);
+    return s ? `${modelText(s.model) || s.line.description}${s.unit ? ` · ${s.unit.chassisNo}` : ''}` : undefined;
+  };
   const plan = sale.plan;
   const isOpen = status === 'open' || status === 'booked';
   const nextInst = installments.find((i) => (derived.instFin.get(i.id)?.remaining || 0) > 0.5);
@@ -95,8 +100,7 @@ export default function SaleDetail() {
   const effective = payments.filter((p) => !p.reversalOfId && !derived.reversedIds.has(p.id));
   const creditUsed = effective.filter((p) => p.kind === 'credit_applied').reduce((t, p) => t + p.amount, 0);
   const moneyPaid = round2((fin?.paid || 0) - creditUsed - (tradeIn && effective.some((p) => p.kind === 'trade_in') ? tradeIn.agreedValue : 0));
-  const modelName = unit ? derived.modelById.get(unit.modelId) : bookedModel;
-  const modelLabel = modelName ? `${modelName.brand} ${modelName.name}` : 'your purchase';
+  const modelLabel = scootersLabel(scooters) || 'your purchase';
 
   const reminderText = () => {
     const name = customer?.name || '';
@@ -161,7 +165,7 @@ export default function SaleDetail() {
             )}
             {status === 'booked' && can.sell && (
               <Button onClick={() => setDeliverOpen(true)}>
-                <PackageCheck className="h-4 w-4" /> Deliver scooter
+                <PackageCheck className="h-4 w-4" /> {many ? `Deliver ${scooters.length} scooters` : 'Deliver scooter'}
               </Button>
             )}
             <SaleDocsMenu sale={sale} variant="outline" size="default" />
@@ -193,7 +197,7 @@ export default function SaleDetail() {
                   )}
                   {(status === 'open' || status === 'paid') && can.returnSale && (
                     <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setReturnOpen(true)}>
-                      <RotateCcw className="mr-2 h-4 w-4" /> Customer returns the scooter
+                      <RotateCcw className="mr-2 h-4 w-4" /> {many ? 'Customer returns the scooters' : 'Customer returns the scooter'}
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
@@ -232,7 +236,7 @@ export default function SaleDetail() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className={cn('grid gap-4', !many && 'md:grid-cols-2')}>
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm">Customer</CardTitle>
@@ -256,30 +260,34 @@ export default function SaleDetail() {
                 )}
               </CardContent>
             </Card>
+            {!many && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="flex items-center gap-1.5 text-sm">
+                    <Bike className="h-4 w-4" /> Scooter
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="text-sm">
+                  {scooters[0] ? <SaleScooterView scooter={scooters[0]} color={sale.bookingColor} showCost={can.seeCost} /> : <span className="text-muted-foreground">Parts / counter sale</span>}
+                </CardContent>
+              </Card>
+            )}
+          </div>
+
+          {many && (
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="flex items-center gap-1.5 text-sm">
-                  <Bike className="h-4 w-4" /> Scooter
+                  <Bike className="h-4 w-4" /> {scooters.length} scooters on this sale
                 </CardTitle>
               </CardHeader>
-              <CardContent className="text-sm">
-                {unit ? (
-                  <ScooterCard unit={unit} showCost={can.seeCost} />
-                ) : bookedModel ? (
-                  <div className="space-y-1">
-                    <div className="font-semibold">
-                      {bookedModel.brand} {bookedModel.name}
-                      {sale.bookingColor && ` · ${sale.bookingColor}`}
-                    </div>
-                    <div className="text-xs text-muted-foreground">{modelSpecs(bookedModel)}</div>
-                    <div className="text-xs text-warning">Model booked; the scooter is chosen at delivery.</div>
-                  </div>
-                ) : (
-                  <span className="text-muted-foreground">Parts / counter sale</span>
-                )}
+              <CardContent className="grid gap-3 text-sm md:grid-cols-2">
+                {scooters.map((s) => (
+                  <SaleScooterView key={s.line.id} scooter={s} showCost={can.seeCost} price={s.line.price - (s.line.discount || 0)} />
+                ))}
               </CardContent>
             </Card>
-          </div>
+          )}
 
           <Card>
             <CardHeader className="pb-2">
@@ -521,7 +529,9 @@ export default function SaleDetail() {
             </Card>
           )}
 
-          {registration && <RegistrationCard key={registration.updatedAt} registration={registration} />}
+          {registrations.map((r) => (
+            <RegistrationCard key={`${r.id}:${r.updatedAt}`} registration={r} scooter={many ? scooterOfRegistration(r) : undefined} />
+          ))}
 
           {sale.notes && (
             <Card>
@@ -597,7 +607,29 @@ function Info({ label, value }: { label: string; value: string }) {
 
 const REG_STATUSES: RegistrationStatus[] = ['pending', 'applied', 'received', 'handed'];
 
-function RegistrationCard({ registration }: { registration: Registration }) {
+/** One scooter of the sale: the scooter itself, or the model booked (the scooter is chosen at delivery). */
+function SaleScooterView({ scooter, color, showCost, price }: { scooter: SaleScooter; color?: string; showCost?: boolean; price?: number }) {
+  const { unit, model, line } = scooter;
+  return (
+    <div className="space-y-1">
+      {unit ? (
+        <ScooterCard unit={unit} showCost={showCost} />
+      ) : (
+        <div className="space-y-1 rounded-lg border bg-muted/30 p-3">
+          <div className="font-semibold">
+            {model ? `${model.brand} ${model.name}` : line.description}
+            {(line.color || color) && ` · ${line.color || color}`}
+          </div>
+          {model && <div className="text-xs text-muted-foreground">{modelSpecs(model)}</div>}
+          <div className="text-xs text-warning">Model booked; the scooter is chosen at delivery.</div>
+        </div>
+      )}
+      {price !== undefined && <div className="px-1 text-xs text-muted-foreground">Price on this sale: <b className="text-foreground">{rs(price)}</b></div>}
+    </div>
+  );
+}
+
+function RegistrationCard({ registration, scooter }: { registration: Registration; scooter?: string }) {
   const { updateRegistration, derived } = useShowroom();
   const gaps = registrationGaps(registration, derived);
   const needsNumbers = (s: RegistrationStatus) => s === 'received' || s === 'handed';
@@ -626,6 +658,7 @@ function RegistrationCard({ registration }: { registration: Registration }) {
           Registration & number plate
           <RegistrationBadge status={registration.status} />
         </CardTitle>
+        {scooter && <p className="font-mono text-xs text-muted-foreground">{scooter}</p>}
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         <div className="grid grid-cols-2 gap-2 text-xs">

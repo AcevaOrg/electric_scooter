@@ -30,6 +30,7 @@ import { useShowroom } from '@/contexts/useShowroom';
 import { fmtDate, num, rs } from '@/lib/showroom/format';
 import { dashboardStats, profitAndLoss, type DashboardStats } from '@/lib/showroom/reports';
 import { findDataProblems } from '@/lib/showroom/validation';
+import { saleScooters, scootersLabel } from '@/lib/showroom/saleScooters';
 import type { SaleStatus } from '@/types/showroom';
 import { presetRange } from '@/components/showroom/reports/range';
 import { cn } from '@/lib/utils';
@@ -73,11 +74,11 @@ export default function Dashboard() {
   const bookedCount = s.stockByModel.reduce((t, m) => t + m.booked, 0);
 
   const recent: RecentRow[] = s.recentSales.slice(0, 6).map((sale) => {
-    const unitLine = sale.lines.find((l) => l.kind === 'unit');
+    const scooters = saleScooters(sale, derived);
     return {
       id: sale.id,
       name: derived.customerById.get(sale.customerId)?.name || 'Customer',
-      item: unitLine ? unitLine.description : sale.lines.map((l) => l.description).join(', '),
+      item: scooters.length === 1 ? scooters[0].line.description : scooters.length ? scootersLabel(scooters) : sale.lines.map((l) => l.description).join(', '),
       date: fmtDate(sale.deliveredAt || sale.date),
       total: sale.total,
       status: derived.saleFin.get(sale.id)?.status || sale.status,

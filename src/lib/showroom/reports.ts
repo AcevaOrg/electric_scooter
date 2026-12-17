@@ -409,7 +409,8 @@ export function unitHistory(data: ShowroomData, d: Derived, unitId: string, toda
     payments: currentSale ? d.paymentsBySale.get(currentSale.id) || [] : [],
     linkedExpenses: live(data.expenses).filter((e) => e.unitId === unitId),
     warranty: warrantyLines(
-      currentSale ? currentSale.lines.find((l) => l.kind === 'unit')?.warranty ?? model?.warranty : model?.warranty,
+      // A sale can hold several scooters: this scooter's own line.
+      currentSale ? currentSale.lines.find((l) => l.kind === 'unit' && l.unitId === unitId)?.warranty ?? model?.warranty : model?.warranty,
       delivered ? dayOf(currentSale.deliveredAt || currentSale.date) : undefined,
       today
     ),
@@ -441,8 +442,13 @@ export interface SaleListRow {
 export function salesList(data: ShowroomData, d: Derived, f: Filters): SaleListRow[] {
   return deliveredSales(d, f).map((s) => {
     const fin = d.saleFin.get(s.id);
-    const ul = s.lines.find((l) => l.kind === 'unit');
-    const u = ul?.unitId ? d.unitById.get(ul.unitId) : undefined;
+    // Every scooter on the bill (one sale can hold several).
+    const scooters = s.lines
+      .filter((l) => l.kind === 'unit')
+      .map((l) => {
+        const u = l.unitId ? d.unitById.get(l.unitId) : undefined;
+        return { model: modelName(d.modelById.get(l.modelId || u?.modelId || '')), chassisNo: u?.chassisNo || '' };
+      });
     return {
       saleId: s.id,
       number: s.number,
@@ -451,8 +457,11 @@ export function salesList(data: ShowroomData, d: Derived, f: Filters): SaleListR
       salesperson: s.salespersonName,
       mode: s.paymentMode,
       status: fin?.status || s.status,
-      model: ul ? modelName(d.modelById.get(ul.modelId || u?.modelId || '')) : '',
-      chassisNo: u?.chassisNo || '',
+      model: scooters.map((x) => x.model).join(', '),
+      chassisNo: scooters
+        .map((x) => x.chassisNo)
+        .filter(Boolean)
+        .join(', '),
       items: s.lines.map((l) => l.description).join(', '),
       total: s.total,
       discount: s.discount,
@@ -477,39 +486,68 @@ export interface SalesGroupRow {
   returned: number;
 }
 
+/**
+ * Which rows of the sales register a sale goes in, and each one's share of its money. By model, a
+ * sale of several scooters is shared over their models by the scooters' value (by count when they
+ * are all Rs 0); otherwise the whole sale goes in one row.
+ */
+function registerGroups(s: Sale, d: Derived, groupBy: SalesGroupBy): Array<{ key: string; label: string; scooters: number; share: number }> {
+  const unitLines = s.lines.filter((l) => l.kind === 'unit');
+  if (groupBy === 'day') return [{ key: dayOf(revenueDate(s)), label: dayOf(revenueDate(s)), scooters: unitLines.length, share: 1 }];
+  if (groupBy === 'salesperson') return [{ key: s.salespersonId || s.salespersonName, label: s.salespersonName || '-', scooters: unitLines.length, share: 1 }];
+  if (!unitLines.length) return [{ key: '__parts__', label: 'Parts & accessories only', scooters: 0, share: 1 }];
+  const byModel = new Map<string, { key: string; label: string; scooters: number; share: number }>();
+  for (const l of unitLines) {
+    const mid = l.modelId || d.unitById.get(l.unitId || '')?.modelId || '';
+    const g = byModel.get(mid) || { key: mid, label: modelName(d.modelById.get(mid)), scooters: 0, share: 0 };
+    g.scooters += 1;
+    g.share += Math.max(0, l.price * l.qty - (l.discount || 0));
+    byModel.set(mid, g);
+  }
+  const groups = [...byModel.values()];
+  const value = groups.reduce((t, g) => t + g.share, 0);
+  for (const g of groups) g.share = value > 0 ? g.share / value : g.scooters / unitLines.length;
+  return groups;
+}
+
+/** `amount` shared by `shares`; the last one takes the rounding, so the parts add up to the whole. */
+function splitAmount(amount: number, shares: number[]): number[] {
+  let given = 0;
+  return shares.map((sh, i) => {
+    const x = i === shares.length - 1 ? round2(amount - given) : round2(amount * sh);
+    given = round2(given + x);
+    return x;
+  });
+}
+
 /** Sales by day, model or salesperson. Returned sales are counted apart and left out of the value. */
 export function salesRegister(data: ShowroomData, d: Derived, f: Filters & { groupBy: SalesGroupBy }): SalesGroupRow[] {
   const map = new Map<string, SalesGroupRow>();
   for (const s of deliveredSales(d, f)) {
     const fin = d.saleFin.get(s.id);
-    const unitLines = s.lines.filter((l) => l.kind === 'unit');
-    const keys: Array<[string, string]> =
-      f.groupBy === 'day'
-        ? [[dayOf(revenueDate(s)), dayOf(revenueDate(s))]]
-        : f.groupBy === 'salesperson'
-          ? [[s.salespersonId || s.salespersonName, s.salespersonName || '-']]
-          : unitLines.length
-            ? unitLines.map((l) => {
-                const mid = l.modelId || d.unitById.get(l.unitId || '')?.modelId || '';
-                return [mid, modelName(d.modelById.get(mid))] as [string, string];
-              })
-            : [['__parts__', 'Parts & accessories only']];
-    const [key, label] = keys[0];
-    let row = map.get(key);
-    if (!row) {
-      row = { key, label, count: 0, scooters: 0, value: 0, discount: 0, paid: 0, balance: 0, returned: 0 };
-      map.set(key, row);
-    }
-    if (s.status === 'returned') {
-      row.returned += 1;
-      continue;
-    }
-    row.count += 1;
-    row.scooters += unitLines.length;
-    row.value = round2(row.value + s.total);
-    row.discount = round2(row.discount + s.discount);
-    row.paid = round2(row.paid + (fin?.paid || 0));
-    row.balance = round2(row.balance + (fin?.balance || 0));
+    const groups = registerGroups(s, d, f.groupBy);
+    const shares = groups.map((g) => g.share);
+    const value = splitAmount(s.total, shares);
+    const discount = splitAmount(s.discount, shares);
+    const paid = splitAmount(fin?.paid || 0, shares);
+    const balance = splitAmount(fin?.balance || 0, shares);
+    groups.forEach((g, i) => {
+      let row = map.get(g.key);
+      if (!row) {
+        row = { key: g.key, label: g.label, count: 0, scooters: 0, value: 0, discount: 0, paid: 0, balance: 0, returned: 0 };
+        map.set(g.key, row);
+      }
+      if (s.status === 'returned') {
+        row.returned += 1;
+        return;
+      }
+      row.count += 1;
+      row.scooters += g.scooters;
+      row.value = round2(row.value + value[i]);
+      row.discount = round2(row.discount + discount[i]);
+      row.paid = round2(row.paid + paid[i]);
+      row.balance = round2(row.balance + balance[i]);
+    });
   }
   const rows = [...map.values()];
   if (f.groupBy === 'day') rows.sort((a, b) => cmpText(a.key, b.key));

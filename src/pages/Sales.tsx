@@ -13,6 +13,7 @@ import { useShowroom } from '@/contexts/useShowroom';
 import { useAuth } from '@/contexts/useAuth';
 import { PAYMENT_MODE_LABEL, isDelivered, revenueDate, daysOf } from '@/lib/showroom/derive';
 import { cmpText, dayOf, fmtDate, normSerial, parseDay, rs, todayStr } from '@/lib/showroom/format';
+import { chassisText, saleScooters, scootersLabel } from '@/lib/showroom/saleScooters';
 import type { Sale } from '@/types/showroom';
 
 type Tab = 'all' | 'booked' | 'due' | 'paid' | 'closed';
@@ -258,9 +259,9 @@ export default function Sales() {
                 {visible.map((s) => {
                   const fin = derived.saleFin.get(s.id);
                   const c = derived.customerById.get(s.customerId);
-                  const unitLine = s.lines.find((l) => l.kind === 'unit');
-                  const u = unitLine?.unitId ? derived.unitById.get(unitLine.unitId) : undefined;
-                  const m = derived.modelById.get(u?.modelId || unitLine?.modelId || s.bookingModelId || '');
+                  // One sale can hold several scooters.
+                  const scooters = saleScooters(s, derived);
+                  const chassis = chassisText(scooters);
                   return (
                     <TableRow key={s.id} className="cursor-pointer" onClick={() => navigate(`/sales/${s.id}`)}>
                       <TableCell>
@@ -273,12 +274,13 @@ export default function Sales() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {m ? (
+                        {scooters.length ? (
                           <>
-                            <div>
-                              {m.brand} {m.name}
+                            <div>{scootersLabel(scooters)}</div>
+                            <div className="font-mono text-[13px] text-muted-foreground">
+                              {chassis || 'Not yet assigned'}
+                              {chassis && scooters.some((x) => !x.unit) ? ' + not yet assigned' : ''}
                             </div>
-                            <div className="font-mono text-[13px] text-muted-foreground">{u ? u.chassisNo : 'Not yet assigned'}</div>
                           </>
                         ) : (
                           <span className="text-muted-foreground">Parts only</span>

@@ -21,7 +21,8 @@ import type {
   WarrantyTerm,
 } from '@/types/showroom';
 import { CLAIM_STATUS_LABEL } from './warranty';
-import { periodText, saleWarrantyTerms, termEnd, termMonths, warrantyUnitOf } from './warrantyTerms';
+import { lineWarrantyTerms, periodText, termEnd, termMonths, warrantyUnitOf } from './warrantyTerms';
+import { saleScooters, type SaleScooter } from './saleScooters';
 import { ledgerOf, revenueDate, type Derived } from './derive';
 import { addPeriods } from './installments';
 import { amountInWords, dayOf, fmtDate, fmtDateTime, num, round2, rs } from './format';
@@ -211,12 +212,22 @@ function urduFontCss(): string {
     .join(' ');
 }
 
+/** Between two documents printed together (one warranty card per scooter): the next starts on a new sheet. */
+const NEXT_SHEET = '<!--next-sheet-->';
+
 /** The full page for a printout (also used to preview printouts outside the app). */
 export function documentHtml(args: PageArgs): string {
   const rtl = args.lang === 'ur';
   const framed = args.framed !== false;
+  // Each document gets its own frame: a forced page break inside a table cell is not reliable.
   const body = framed
-    ? `<table class="frame"><thead><tr><td></td></tr></thead><tbody><tr><td>${args.body}</td></tr></tbody><tfoot><tr><td></td></tr></tfoot></table>`
+    ? args.body
+        .split(NEXT_SHEET)
+        .map(
+          (part, i) =>
+            `<table class="frame"${i ? ' style="break-before:page"' : ''}><thead><tr><td></td></tr></thead><tbody><tr><td>${part}</td></tr></tbody><tfoot><tr><td></td></tr></tfoot></table>`
+        )
+        .join('')
     : args.body;
   return `<!doctype html><html lang="${rtl ? 'ur' : 'en'}" dir="${rtl ? 'rtl' : 'ltr'}"><head><meta charset="utf-8">
 <title>${esc(args.title)}</title>
@@ -290,7 +301,7 @@ function kv(rows: Array<[string, string | undefined | null]>, cls = ''): string 
     .join('')}</div>`;
 }
 
-function customerBox(ctx: PrintCtx, customerId: string, extra: Array<[string, string]> = []) {
+function customerBox(ctx: PrintCtx, customerId: string, extra: Array<[string, string]> = [], cls = '') {
   const lang = langOf(ctx);
   const c = ctx.derived.customerById.get(customerId);
   return `<div class="box"><h3>${esc(L('customer', lang))}</h3>${kv([
@@ -300,7 +311,7 @@ function customerBox(ctx: PrintCtx, customerId: string, extra: Array<[string, st
     [L('phone', lang), c?.phone ? ltr(c.phone) : undefined],
     [L('address', lang), c?.address ? esc(c.address) : undefined],
     ...extra,
-  ])}</div>`;
+  ], cls)}</div>`;
 }
 
 function modelSpecs(m: ScooterModel | undefined): string {
@@ -366,9 +377,48 @@ function closing(ctx: PrintCtx, o: { terms?: boolean; sign?: [LabelKey, LabelKey
 
 const stamp = (text: string, ok = false) => `<div><span class="stamp${ok ? ' ok' : ''}">${esc(text)}</span></div>`;
 
-function saleUnit(ctx: PrintCtx, sale: Sale): ScooterUnit | undefined {
-  const id = sale.lines.find((l) => l.kind === 'unit')?.unitId;
-  return id ? ctx.derived.unitById.get(id) : undefined;
+/** The scooters of a sale (one bill can hold several). */
+const scootersOf = (ctx: PrintCtx, sale: Sale): SaleScooter[] => saleScooters(sale, ctx.derived);
+
+/** "Evee C1 Air · LEVEC1N24TK000118": a scooter named in one line. */
+function scooterName(s: SaleScooter): string {
+  const name = s.model ? `${s.model.brand} ${s.model.name}` : s.line.description;
+  return s.unit ? `${name} · ${s.unit.chassisNo}` : name;
+}
+
+/** Several scooters: one row each with its numbers. */
+function scootersTable(ctx: PrintCtx, list: SaleScooter[]): string {
+  const lang = langOf(ctx);
+  const rows = list
+    .map((s, i) => {
+      const u = s.unit;
+      const name = s.model ? `${s.model.brand} ${s.model.name}` : s.line.description;
+      const subs = [
+        s.model ? esc(modelSpecs(s.model)) : '',
+        u?.batterySerials?.length ? `${esc(L('batterySerial', lang))}: ${ltr(u.batterySerials.join(', '))}` : '',
+        u?.controllerSerial ? `${esc(L('controllerSerial', lang))}: ${ltr(u.controllerSerial)}` : '',
+        u?.chargerSerial ? `${esc(L('chargerSerial', lang))}: ${ltr(u.chargerSerial)}` : '',
+        u?.keyNo ? `${esc(L('keyNo', lang))}: ${ltr(u.keyNo)}` : '',
+      ].filter(Boolean);
+      return `<tr><td class="sr">${ltr(i + 1)}</td><td><span class="bold">${esc(name)}</span>${u?.condition === 'used' ? ` <span class="muted">(${esc(L('used', lang))})</span>` : ''}${subs
+        .map((x) => `<span class="sub">${x}</span>`)
+        .join('')}</td><td>${esc(u?.color || s.line.color || '-')}</td><td>${u ? ltr(u.chassisNo) : `<span class="muted">${esc(L('chosenAtDelivery', lang))}</span>`}</td><td>${u ? ltr(u.motorNo) : '-'}</td><td>${u?.year ? ltr(u.year) : '-'}</td></tr>`;
+    })
+    .join('');
+  return `<div class="section"><h3>${esc(L('scooters', lang))} (${ltr(list.length)})</h3>
+    <table class="lines"><thead><tr><th class="sr">#</th><th>${esc(L('model', lang))}</th><th>${esc(L('color', lang))}</th><th>${esc(L('chassisNo', lang))}</th><th>${esc(L('motorNo', lang))}</th><th>${esc(L('year', lang))}</th></tr></thead><tbody>${rows}</tbody></table>
+  </div>`;
+}
+
+/**
+ * The customer and the scooter at the top of a sale document. One scooter sits in a box beside the
+ * customer; several get a table of their own below the customer.
+ */
+function partiesBlock(ctx: PrintCtx, sale: Sale, customerExtra: Array<[string, string]> = []): string {
+  const list = scootersOf(ctx, sale);
+  if (list.length > 1) return `<div class="grid2" style="grid-template-columns:1fr">${customerBox(ctx, sale.customerId, customerExtra, 'cols2')}</div>${scootersTable(ctx, list)}`;
+  const s = list[0];
+  return `<div class="grid2">${customerBox(ctx, sale.customerId, customerExtra)}${s ? unitBox(ctx, s.unit, s.line.modelId || sale.bookingModelId, s.line.color || sale.bookingColor) : ''}</div>`;
 }
 
 function salePayments(ctx: PrintCtx, saleId: string): Payment[] {
@@ -385,21 +435,45 @@ function warrantyPeriod(ctx: PrintCtx, w: WarrantyTerm): string {
   return periodText(w, warrantyUnitOf(ctx.settings), { month: L('month', lang), months: L('months', lang), year: L('oneYear', lang), years: L('years', lang) });
 }
 
-/** The scooter's warranty on the invoice: each part, how long, and until when (from delivery). */
-function warrantySection(ctx: PrintCtx, sale: Sale, modelId: string | undefined): string {
+/** The warranty one scooter of a sale was sold with (its own copy, or the model's for old sales). */
+const scooterTerms = (ctx: PrintCtx, sale: Sale, s: SaleScooter) =>
+  lineWarrantyTerms(s.line, ctx.derived.modelById, s.unit?.modelId || s.line.modelId || sale.bookingModelId);
+
+/**
+ * The warranty on the invoice: each part, how long, and until when (from delivery). Scooters sold
+ * with the same terms share one table; different terms get a table each, headed by the scooters.
+ */
+function warrantySection(ctx: PrintCtx, sale: Sale): string {
   const lang = langOf(ctx);
-  const terms = saleWarrantyTerms(sale, ctx.derived.modelById, modelId).filter((w) => termMonths(w) > 0);
-  if (!terms.length) return '';
+  const list = scootersOf(ctx, sale);
+  const groups: Array<{ key: string; terms: WarrantyTerm[]; scooters: SaleScooter[] }> = [];
+  for (const s of list) {
+    const terms = scooterTerms(ctx, sale, s).filter((w) => termMonths(w) > 0);
+    if (!terms.length) continue;
+    const key = JSON.stringify(terms);
+    const g = groups.find((x) => x.key === key);
+    if (g) g.scooters.push(s);
+    else groups.push({ key, terms, scooters: [s] });
+  }
+  if (!groups.length) return '';
   const delivered = sale.status !== 'booked' && sale.status !== 'cancelled';
   const start = delivered ? dayOf(sale.deliveredAt || sale.date) : '';
-  const rows = terms
-    .map((w) => {
-      const end = start ? termEnd(start, w) : '';
-      return `<tr><td class="bold">${esc(w.part)}</td><td>${esc(warrantyPeriod(ctx, w))}</td><td>${w.km ? ltr(`${num(w.km)} km`) : '-'}</td><td>${end ? ltr(fmtDate(end)) : '-'}</td></tr>`;
+  const head = `<thead><tr><th>${esc(L('part', lang))}</th><th>${esc(L('warranty', lang))}</th><th>${esc(L('kmLimit', lang))}</th><th>${esc(L('endDate', lang))}</th></tr></thead>`;
+  const tables = groups
+    .map((g) => {
+      const rows = g.terms
+        .map((w) => {
+          const end = start ? termEnd(start, w) : '';
+          return `<tr><td class="bold">${esc(w.part)}</td><td>${esc(warrantyPeriod(ctx, w))}</td><td>${w.km ? ltr(`${num(w.km)} km`) : '-'}</td><td>${end ? ltr(fmtDate(end)) : '-'}</td></tr>`;
+        })
+        .join('');
+      // With several scooters, say which ones each table is for (all of them when they share one).
+      const who = list.length > 1 && groups.length > 1 ? `<div class="bold" style="margin:8px 0 4px">${g.scooters.map((s) => esc(scooterName(s))).join(', ')}</div>` : '';
+      return `${who}<table class="lines">${head}<tbody>${rows}</tbody></table>`;
     })
     .join('');
   return `<div class="section"><h3>${esc(L('warranty', lang))}</h3>
-    <table class="lines"><thead><tr><th>${esc(L('part', lang))}</th><th>${esc(L('warranty', lang))}</th><th>${esc(L('kmLimit', lang))}</th><th>${esc(L('endDate', lang))}</th></tr></thead><tbody>${rows}</tbody></table>
+    ${tables}
     ${delivered ? '' : `<div class="muted">${esc(L('warrantyStartsOnDelivery', lang))}</div>`}
   </div>`;
 }
@@ -408,9 +482,8 @@ export function saleInvoiceHtml(ctx: PrintCtx, sale: Sale): string {
   const lang = langOf(ctx);
   const d = ctx.derived;
   const fin = d.saleFin.get(sale.id);
-  const unit = saleUnit(ctx, sale);
   const isBooking = sale.status === 'booked';
-  const unitLine = sale.lines.find((l) => l.kind === 'unit');
+  const scooterCount = scootersOf(ctx, sale).length;
 
   const rows = sale.lines
     .map((l, i) => {
@@ -422,7 +495,10 @@ export function saleInvoiceHtml(ctx: PrintCtx, sale: Sale): string {
             : l.kind === 'charge' && l.chargeType === 'plate'
               ? esc(L('plate', lang))
               : esc(l.description);
-      return `<tr><td class="sr">${ltr(i + 1)}</td><td>${name}</td><td class="num">${ltr(l.qty)}</td><td class="num">${l.kind === 'free' ? '-' : money(l.price)}</td><td class="num">${l.kind === 'free' ? esc(L('free', lang)) : money(l.price * l.qty - (l.discount || 0))}</td></tr>`;
+      // Several scooters: each price line names its chassis, so it matches the table above.
+      const chassis = scooterCount > 1 && l.kind === 'unit' && l.unitId ? d.unitById.get(l.unitId)?.chassisNo : undefined;
+      const sub = chassis ? `<span class="sub">${esc(L('chassisNo', lang))}: ${ltr(chassis)}</span>` : '';
+      return `<tr><td class="sr">${ltr(i + 1)}</td><td>${name}${sub}</td><td class="num">${ltr(l.qty)}</td><td class="num">${l.kind === 'free' ? '-' : money(l.price)}</td><td class="num">${l.kind === 'free' ? esc(L('free', lang)) : money(l.price * l.qty - (l.discount || 0))}</td></tr>`;
     })
     .join('');
 
@@ -470,10 +546,7 @@ export function saleInvoiceHtml(ctx: PrintCtx, sale: Sale): string {
       ['date', ltr(fmtDate(isBooking ? sale.date : revenueDate(sale)))],
       ['paymentMode', esc(modeLabel(sale.paymentMode, lang))],
     ])}
-    <div class="grid2">
-      ${customerBox(ctx, sale.customerId, [[L('salesperson', lang), esc(sale.salespersonName)]])}
-      ${unitLine ? unitBox(ctx, unit, unitLine.modelId || sale.bookingModelId, sale.bookingColor) : ''}
-    </div>
+    ${partiesBlock(ctx, sale, [[L('salesperson', lang), esc(sale.salespersonName)]])}
     <table class="lines"><thead><tr><th class="sr">#</th><th>${esc(L('item', lang))}</th><th class="num">${esc(L('qty', lang))}</th><th class="num">${esc(L('price', lang))}</th><th class="num">${esc(L('amount', lang))}</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="summary">
       <div class="side">
@@ -491,8 +564,8 @@ export function saleInvoiceHtml(ctx: PrintCtx, sale: Sale): string {
       [L('color', lang), esc(tradeIn.color)],
       [L('amount', lang), money(tradeIn.agreedValue)],
     ], 'cols2')}</div>` : ''}
-    ${unitLine ? warrantySection(ctx, sale, unit?.modelId || unitLine.modelId || sale.bookingModelId) : ''}
-    ${isBooking ? `<div class="note">${esc(L('bookingNote', lang))}</div>` : ''}
+    ${warrantySection(ctx, sale)}
+    ${isBooking ? `<div class="note">${esc(L(scooterCount > 1 ? 'bookingNoteMany' : 'bookingNote', lang))}</div>` : ''}
     ${closing(ctx, { terms: true })}
   </div>`;
 }
@@ -626,46 +699,55 @@ export function receiptHtml(ctx: PrintCtx, p: Payment): string {
 
 export function deliveryNoteHtml(ctx: PrintCtx, sale: Sale): string {
   const lang = langOf(ctx);
-  const unit = saleUnit(ctx, sale);
+  const many = scootersOf(ctx, sale).length > 1;
   const items = sale.lines
     .filter((l) => l.kind === 'part' || l.kind === 'free' || l.kind === 'unit')
-    .map((l, i) => `<tr><td class="sr">${ltr(i + 1)}</td><td>${esc(l.description)}</td><td class="num">${ltr(l.qty)}</td></tr>`)
+    .map((l, i) => {
+      const chassis = many && l.kind === 'unit' && l.unitId ? ctx.derived.unitById.get(l.unitId)?.chassisNo : undefined;
+      const sub = chassis ? `<span class="sub">${esc(L('chassisNo', lang))}: ${ltr(chassis)}</span>` : '';
+      return `<tr><td class="sr">${ltr(i + 1)}</td><td>${esc(l.description)}${sub}</td><td class="num">${ltr(l.qty)}</td></tr>`;
+    })
     .join('');
   return `<div class="doc">
     ${header(ctx, 'deliveryNote', [
       ['invoiceNo', ltr(sale.number)],
       ['deliveredOn', ltr(fmtDate(sale.deliveredAt || sale.date))],
     ])}
-    <div class="grid2">${customerBox(ctx, sale.customerId)}${unitBox(ctx, unit)}</div>
+    ${partiesBlock(ctx, sale)}
     <div class="section"><h3>${esc(L('itemsDelivered', lang))}</h3>
       <table class="lines"><thead><tr><th class="sr">#</th><th>${esc(L('item', lang))}</th><th class="num">${esc(L('qty', lang))}</th></tr></thead><tbody>${items}</tbody></table>
     </div>
-    <div class="note">${esc(L('deliveryConfirm', lang))}</div>
+    <div class="note">${esc(L(many ? 'deliveryConfirmMany' : 'deliveryConfirm', lang))}</div>
     ${closing(ctx)}
   </div>`;
 }
 
+/** One warranty card per scooter, each on its own sheet (the customer keeps one with each scooter). */
 export function warrantyCardHtml(ctx: PrintCtx, sale: Sale): string {
   const lang = langOf(ctx);
-  const unit = saleUnit(ctx, sale);
   const start = dayOf(sale.deliveredAt || sale.date);
-  const rows = saleWarrantyTerms(sale, ctx.derived.modelById, unit?.modelId)
-    .map((w) => {
-      const end = termEnd(start, w);
-      const period = esc(warrantyPeriod(ctx, w));
-      return `<tr><td class="bold">${esc(w.part)}</td><td>${period}</td><td>${w.km ? ltr(`${num(w.km)} km`) : '-'}</td><td>${ltr(fmtDate(start))}</td><td>${end ? ltr(fmtDate(end)) : '-'}</td></tr>`;
-    })
-    .join('');
-  return `<div class="doc">
+  const list = scootersOf(ctx, sale);
+  const card = (s: SaleScooter | undefined) => {
+    const terms = s ? scooterTerms(ctx, sale, s) : [];
+    const rows = terms
+      .map((w) => {
+        const end = termEnd(start, w);
+        const period = esc(warrantyPeriod(ctx, w));
+        return `<tr><td class="bold">${esc(w.part)}</td><td>${period}</td><td>${w.km ? ltr(`${num(w.km)} km`) : '-'}</td><td>${ltr(fmtDate(start))}</td><td>${end ? ltr(fmtDate(end)) : '-'}</td></tr>`;
+      })
+      .join('');
+    return `<div class="doc">
     ${header(ctx, 'warrantyCard', [
       ['invoiceNo', ltr(sale.number)],
       ['startDate', ltr(fmtDate(start))],
     ])}
-    <div class="grid2">${customerBox(ctx, sale.customerId)}${unitBox(ctx, unit)}</div>
+    <div class="grid2">${customerBox(ctx, sale.customerId)}${s ? unitBox(ctx, s.unit, s.line.modelId) : ''}</div>
     <table class="lines"><thead><tr><th>${esc(L('part', lang))}</th><th>${esc(L('warranty', lang))}</th><th>${esc(L('kmLimit', lang))}</th><th>${esc(L('startDate', lang))}</th><th>${esc(L('endDate', lang))}</th></tr></thead>
     <tbody>${rows || `<tr><td colspan="5" class="muted">-</td></tr>`}</tbody></table>
     ${closing(ctx, { terms: true })}
   </div>`;
+  };
+  return (list.length ? list : [undefined]).map(card).join(NEXT_SHEET);
 }
 
 export function warrantyClaimHtml(ctx: PrintCtx, claim: WarrantyClaim): string {
@@ -702,7 +784,6 @@ export function scheduleCardHtml(ctx: PrintCtx, sale: Sale): string {
   const lang = langOf(ctx);
   const d = ctx.derived;
   const plan = sale.plan;
-  const unit = saleUnit(ctx, sale);
   const fin = d.saleFin.get(sale.id);
   const insts: Installment[] = d.installmentsBySale.get(sale.id) || [];
   const rows = insts
@@ -746,7 +827,7 @@ export function scheduleCardHtml(ctx: PrintCtx, sale: Sale): string {
       ['invoiceNo', ltr(sale.number)],
       ['date', ltr(fmtDate(revenueDate(sale)))],
     ])}
-    <div class="grid2">${customerBox(ctx, sale.customerId)}${unitBox(ctx, unit)}</div>
+    ${partiesBlock(ctx, sale)}
     ${guarantorBox ? `<div class="grid2">${planBox}${guarantorBox}</div>` : planBox}
     <table class="lines compact"><thead><tr><th>${esc(L('installmentNo', lang))}</th><th>${esc(L('dueDate', lang))}</th><th class="num">${esc(L('amount', lang))}</th><th class="num">${esc(L('lateFee', lang))}</th><th class="num">${esc(L('paid', lang))}</th><th class="num">${esc(L('remaining', lang))}</th><th>${esc(L('status', lang))}</th><th>${esc(L('signature', lang))}</th></tr></thead>
     <tbody>${rows}</tbody></table>
@@ -757,16 +838,16 @@ export function scheduleCardHtml(ctx: PrintCtx, sale: Sale): string {
 export function paidCertificateHtml(ctx: PrintCtx, sale: Sale): string {
   const lang = langOf(ctx);
   const c = ctx.derived.customerById.get(sale.customerId);
-  const unit = saleUnit(ctx, sale);
+  const list = scootersOf(ctx, sale);
   const pays = salePayments(ctx, sale.id).filter((p) => !p.reversalOfId && !ctx.derived.reversedIds.has(p.id));
   const last = pays[pays.length - 1];
-  const text = esc(L('certificateText', lang)).replace('{name}', `<b>${esc(c?.name || '')}</b>`);
+  const text = esc(L(list.length > 1 ? 'certificateTextMany' : 'certificateText', lang)).replace('{name}', `<b>${esc(c?.name || '')}</b>`);
   return `<div class="doc">
     ${header(ctx, 'certificate', [['invoiceNo', ltr(sale.number)]])}
     <div class="cert">
       <h2>${esc(L('certificate', lang))}</h2>
       <p>${text}</p>
-      <div style="margin-top:16px">${unitBox(ctx, unit)}</div>
+      <div style="margin-top:16px">${list.length > 1 ? scootersTable(ctx, list) : unitBox(ctx, list[0]?.unit, list[0]?.line.modelId)}</div>
       <p style="margin-top:14px">${esc(L('total', lang))}: <b>${money(sale.total)}</b> &nbsp; | &nbsp; ${esc(L('closedOn', lang))}: <b>${ltr(fmtDate(last?.date || sale.updatedAt))}</b></p>
       <div style="margin-top:14px">${stamp(L('paidStatus', lang), true)}</div>
     </div>
