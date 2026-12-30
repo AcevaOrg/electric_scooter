@@ -62,7 +62,7 @@ function ConnectionStatus() {
 
 export default function Login() {
   const { settings } = useShowroom();
-  const { login, needsSetup, isLoading } = useAuth();
+  const { login, needsSetup, isLoading, appBlockedMessage, refreshAppStatus } = useAuth();
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
@@ -74,6 +74,11 @@ export default function Login() {
   /** Local mode, right after setup: the recovery key to write down, and the new owner's sign-in. */
   const [setupDone, setSetupDone] = useState<{ recoveryKey: string; email: string; password: string } | null>(null);
   const storeName = settings.storeName?.trim() || 'E-Scooter Showroom';
+
+  // Shows straight away when the vendor has turned the system off.
+  useEffect(() => {
+    if (!LOCAL_MODE) void refreshAppStatus();
+  }, [refreshAppStatus]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,6 +96,9 @@ export default function Login() {
       clearLoginFailures();
       toast.success('Welcome back');
       navigate('/dashboard');
+    } else if (!LOCAL_MODE && !(await refreshAppStatus(10000))) {
+      // Turned off by the vendor, not a wrong password: the notice above the form says so.
+      setError('');
     } else {
       const pause = noteLoginFailure();
       setError(pause ? `Email or password is not correct. Too many wrong tries: wait ${pause} seconds.` : 'Email or password is not correct.');
@@ -184,7 +192,16 @@ export default function Login() {
 
             {!forgot && (
             <form onSubmit={submit} className="space-y-4">
-              {error && (
+              {appBlockedMessage && (
+                <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-3 text-destructive">
+                  <Lock className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <p className="text-[14px] font-semibold">System turned off</p>
+                    <p className="mt-0.5 text-[13.5px]">{appBlockedMessage}</p>
+                  </div>
+                </div>
+              )}
+              {error && !appBlockedMessage && (
                 <div className="flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-[13px] font-medium text-destructive">
                   <AlertCircle className="h-4 w-4 shrink-0" /> {error}
                 </div>

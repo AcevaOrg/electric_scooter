@@ -24,6 +24,7 @@ import { localDb, getMeta, setMeta, type OutboxItem } from '@/data/localDb';
 import { CLOUD_ENABLED, checkServer, errorText, fetchRow, fromDbRow, pullAttachments, pullTable, pushOutbox, type ServerState } from '@/data/cloudSync';
 import { discardOutboxItem, failedItems, outboxState, queueRows, refetchDone, retryFailed, rowsToRefetch } from '@/data/outbox';
 import { dropStoredOnDisk, freshRows, refetchedRows, rowsToRestore } from '@/data/remote';
+import { checkAppSwitch } from '@/lib/appControl';
 import { pickPcCode, savePcCode, savedPcCode, usedPcCodes } from '@/data/pcCode';
 import { BACKUP_APP, backupChunks as makeBackupChunks, backupBlob } from '@/data/backup';
 import { createActions, type ActionCtx, type Change, type ShowroomActions } from '@/data/actions';
@@ -379,6 +380,10 @@ export function ShowroomProvider({ children }: { children: ReactNode }) {
       else if (!cached) serverOkAt.current = Date.now();
       setSync((s) => (s.server === server ? s : { ...s, server }));
       if (server !== 'ready') return;
+      // While the vendor has the system turned off the database shows nothing: a download would
+      // look like an empty cloud, and re-reading a discarded row like a deleted one. Wait until it
+      // is on again (the sign-out follows from the same reading, see AuthContext).
+      if (!(await checkAppSwitch(20000)).enabled) return;
 
       const pushed = await pushOutbox();
       if (pushed.offline) {

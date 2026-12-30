@@ -74,6 +74,11 @@ customer column, and the project address is put into the app when it is built.
 6. Deploy the Edge Function `supabase/functions/manage-users` (Dashboard > Edge Functions, or
    `supabase functions deploy manage-users`), so the Admin can add Managers and Salespersons from
    Settings > Users and set their passwords.
+7. **Vendor ON / OFF switch** (for you as the seller): run all of `supabase/APP_KILL_SWITCH.sql` in a
+   new query, then set your switch password with the query written at the top of that file, in a
+   separate new query. Never save the password in the file: the repository is public. The top of
+   the file also says how to turn the system off and on. Customers set up before this switch
+   existed also need the manage-users function deployed again (step 6).
 
 ### 2. Build the installer
 
@@ -212,7 +217,8 @@ docs/             user guide, test checklist, brand artwork (the client feature 
 electron/         desktop shell: main.cjs (window), preload.cjs (safe bridge), backup.cjs (backup files)
 public/           files copied as they are (favicon)
 scripts/          SQL generator, icon maker, speed and correctness checks (bench)
-supabase/         cloud only: SHOWROOM_SETUP.sql and the manage-users Edge Function
+supabase/         cloud only: SHOWROOM_SETUP.sql, APP_KILL_SWITCH.sql (vendor ON / OFF switch)
+                  and the manage-users Edge Function
 src/
   main.tsx, App.tsx   start-up and routes
   pages/              one file per screen
@@ -221,6 +227,7 @@ src/
     layout/           menu, top bar, page frame, automatic backup, screen lock
     auth/             first-time setup and password recovery (local mode)
     showroom/         showroom parts, grouped by area: sales, stock, reports, settings ...
+    vendor/           hidden System ON / OFF panel (reads the switch through lib/appControl.ts)
   contexts/           sign-in (Auth), showroom data (Showroom), theme
   data/               local database, sync, upload queue, schema, actions (every change and its rules)
   lib/showroom/       money, installments, reports, printing, formats

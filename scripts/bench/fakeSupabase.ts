@@ -39,6 +39,10 @@ export const server = {
   pushes: 0,
   /** What showroom_schema_version answers (3 = has showroom_push). */
   version: 2,
+  /** The vendor's ON / OFF switch (APP_KILL_SWITCH.sql): installed, and its state. */
+  switchInstalled: true,
+  switchOn: true,
+  switchMessage: 'Turned off by the vendor.',
   now(stepUs = 1137): string {
     this.clock += stepUs;
     return stampText(this.clock);
@@ -57,6 +61,8 @@ export const server = {
     this.upserts = 0;
     this.pushes = 0;
     this.version = 2;
+    this.switchInstalled = true;
+    this.switchOn = true;
   },
 };
 
@@ -201,11 +207,28 @@ function apply(table: string, rows: Row[], ignoreDuplicates: boolean, stamp: str
   }
 }
 
+/** While the vendor's switch is OFF the lock policy refuses every write, as Postgres words it. */
+function switchedOff(table: string) {
+  if (!server.switchInstalled || server.switchOn) return null;
+  return { data: null, error: { message: `new row violates row-level security policy "App must be enabled" for table "${table}"`, code: '42501' } };
+}
+
+/** The app_control row, as `select('is_enabled, message').eq('id', 1).maybeSingle()` returns it. */
+async function readSwitchRow() {
+  if (server.offline) return { data: null, error: { message: 'TypeError: Failed to fetch' } };
+  if (!server.switchInstalled) {
+    return { data: null, error: { message: "Could not find the table 'public.app_control' in the schema cache", code: 'PGRST205' } };
+  }
+  return { data: { is_enabled: server.switchOn, message: server.switchMessage }, error: null };
+}
+
 /** showroom_push: every row of every table in one transaction; one refused row and nothing is saved. */
 async function push(changes: Array<{ table: string; rows: Row[] }>) {
   await server.beforeUpsert('showroom_push', changes.flatMap((c) => c.rows));
   server.pushes++;
   if (server.offline) return { data: null, error: { message: 'TypeError: Failed to fetch' } };
+  const locked = switchedOff(changes[0]?.table || 'settings');
+  if (locked) return locked;
   for (const c of changes) {
     for (const r of c.rows) {
       const why = server.refuse(c.table, r);
@@ -221,6 +244,8 @@ async function upsert(table: string, rows: Row[], opts: { onConflict?: string; i
   await server.beforeUpsert(table, rows);
   server.upserts++;
   if (server.offline) return { data: null, error: { message: 'TypeError: Failed to fetch' } };
+  const locked = switchedOff(table);
+  if (locked) return locked;
   for (const r of rows) {
     const why = server.refuse(table, r);
     // One refused row fails the whole request, as in Postgres.
@@ -232,6 +257,9 @@ async function upsert(table: string, rows: Row[], opts: { onConflict?: string; i
 
 export const supabase = {
   from(table: string) {
+    if (table === 'app_control') {
+      return { select: () => ({ eq: () => ({ maybeSingle: readSwitchRow }) }) };
+    }
     return {
       select: () => new Query(table),
       upsert: (rows: Row[], opts?: { onConflict?: string; ignoreDuplicates?: boolean }) => upsert(table, rows, opts),
