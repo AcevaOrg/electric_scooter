@@ -392,6 +392,50 @@ step('database with showroom_push: a sale goes up in one transaction');
 }
 
 // ---------------------------------------------------------------------------
+step('vendor switch OFF: the upload waits and keeps every change; ON: they go up');
+{
+  server.reset();
+  await localDb.outbox.clear();
+  server.version = 3;
+  await checkServer();
+  const pending = new Set<string>();
+  await queue('customers', [customer('k1'), customer('k2')], pending);
+
+  server.switchOn = false;
+  let res = await pushOutbox();
+  ok(res.offline && res.failed === 0 && res.pushed === 0, 'OFF: the upload stops, as without internet');
+  ok(res.lastError === server.switchMessage, `OFF: the vendor's message is the reason given (${res.lastError})`);
+  let waiting = await localDb.outbox.toArray();
+  ok(waiting.length === 2 && waiting.every((i) => !i.failed), 'OFF: both changes still waiting, none marked refused');
+
+  server.version = 2;
+  await checkServer();
+  res = await pushOutbox();
+  waiting = await localDb.outbox.toArray();
+  ok(res.offline && res.failed === 0 && waiting.every((i) => !i.failed), 'OFF: the same on an older database (table by table)');
+  server.version = 3;
+  await checkServer();
+
+  server.switchOn = true;
+  res = await pushOutbox();
+  ok(res.pushed === 2 && !res.offline && (await localDb.outbox.count()) === 0, 'ON: both changes go up');
+  ok(['k1', 'k2'].every((id) => server.rows('customers').some((r) => r.id === id)), 'ON: both saved in the cloud');
+
+  // A row-level security refusal while the switch is ON (e.g. store settings by a non-admin) is
+  // still a refusal; so is one on a database without the switch.
+  server.refuse = (table) => (table === 'customers' ? 'new row violates row-level security policy for table "customers"' : undefined);
+  await queue('customers', [customer('k3')], new Set());
+  res = await pushOutbox();
+  ok(res.failed === 1 && !res.offline, 'ON: a real permission refusal is marked refused');
+  server.switchInstalled = false;
+  await queue('customers', [customer('k4')], new Set());
+  res = await pushOutbox();
+  ok(res.failed === 1 && !res.offline, 'no switch installed: a permission refusal is marked refused');
+  await localDb.outbox.clear();
+  server.reset();
+}
+
+// ---------------------------------------------------------------------------
 step('discarding a refused change brings back the cloud copy');
 {
   server.reset();

@@ -37,6 +37,13 @@ Deno.serve(async (req) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
+  // The vendor's ON / OFF switch (supabase/APP_KILL_SWITCH.sql). The service-role key skips the
+  // database's own lock, so this function checks the switch itself. No switch table: allowed.
+  const { data: control } = await admin.from('app_control').select('is_enabled, message').eq('id', 1).maybeSingle();
+  if (control && control.is_enabled === false) {
+    return reply({ error: control.message || 'This system is turned off. Please contact the vendor.' }, 403);
+  }
+
   // Who is asking?
   const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const { data: callerData, error: callerError } = token ? await admin.auth.getUser(token) : { data: null, error: true };

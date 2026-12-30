@@ -249,6 +249,18 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- Vendor ON / OFF switch: when supabase/APP_KILL_SWITCH.sql has been run in this project, tables
+-- added by this update are locked behind the switch too. Nothing happens where it has not.
+-- ---------------------------------------------------------------------------
+do $$
+begin
+  if to_regprocedure('private.app_lock_tables()') is not null then
+    perform private.app_lock_tables();
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
 -- Tells the app this database is ready
 -- ---------------------------------------------------------------------------
 create or replace function public.showroom_schema_version()

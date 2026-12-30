@@ -6,6 +6,8 @@ import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
 import { AuthContext } from './AuthContextValue';
 import { rememberUnlock, setLockedFor } from '@/lib/screenLock';
+import { checkAppSwitch, onAppSwitch, SWITCH_ENABLED } from '@/lib/appControl';
+import { safeErrorText } from '@/lib/safeError';
 import {
   findAccount,
   makeRecoveryKey,
@@ -65,6 +67,13 @@ export interface AuthContextType {
   recoverPassword: (email: string, recoveryKey: string, newPassword: string) => Promise<boolean>;
   /** Local mode, Admin only: replaces the recovery key (the old one stops working). */
   newRecoveryKey: () => Promise<string | null>;
+  /** Set while the vendor has turned the system off: the text to show on the sign-in screen. */
+  appBlockedMessage: string | null;
+  /**
+   * Reads the vendor's ON / OFF switch again (a reading younger than `maxAgeMs` is reused).
+   * Returns true when the system may run.
+   */
+  refreshAppStatus: (maxAgeMs?: number) => Promise<boolean>;
 }
 
 export interface ManagedUser extends UserCredentials {
@@ -93,7 +102,7 @@ async function callManageUsers(body: Record<string, unknown>): Promise<{ ok: boo
   } else if (/failed to send|fetch|network|timed out|abort/i.test(message)) {
     message = 'No connection to the server. Adding or changing users needs internet.';
   }
-  return { ok: false, error: message };
+  return { ok: false, error: safeErrorText(message) };
 }
 
 // ============================================================
@@ -182,6 +191,11 @@ function isNetworkLikeError(err: unknown): boolean {
 // Supabase helpers (used only when Supabase is configured)
 // ============================================================
 
+/** The vendor's switch, read again. What it says is acted on by the switch listener in AuthProvider. */
+async function refreshAppStatus(maxAgeMs = 0): Promise<boolean> {
+  return (await checkAppSwitch(maxAgeMs)).enabled;
+}
+
 function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
   return Promise.race([
     Promise.resolve(promise),
@@ -228,6 +242,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [dbUsers, setDbUsers] = useState<ManagedUser[]>([]);
   const hasLoggedProfileTimeout = useRef(false);
   const currentUserRef = useRef<User | null>(null);
+  const [appBlockedMessage, setAppBlockedMessage] = useState<string | null>(null);
 
   // ----------------------------------------------------------
   // LOCAL MODE: simple credential check against localStorage
@@ -273,8 +288,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     writeCachedProfile(next);
   }, []);
 
-  /** Loads the role of a signed-in login. Returns false when the login is not showroom staff. */
+  /**
+   * The vendor has turned the system off: ends this PC's session and says why. The saved profile
+   * goes too, so the app cannot reopen signed in without internet. Data on this PC, including
+   * changes still waiting to upload, is kept for when the system is turned on again.
+   */
+  const blockSession = useCallback((message: string) => {
+    setAppBlockedMessage(message);
+    toast.error(message, { id: 'app-blocked', duration: 10000 });
+    setLockedFor(null);
+    clearCachedProfile();
+    currentUserRef.current = null;
+    setUser(null);
+    setIsLoading(false);
+    // Deferred: signing out from inside an onAuthStateChange callback can deadlock the Supabase client.
+    window.setTimeout(() => {
+      supabase.auth
+        .signOut()
+        .catch(() => undefined)
+        .finally(() => clearStoredSupabaseSession());
+    }, 0);
+  }, []);
+
+  /**
+   * Loads the role of a signed-in login. Returns false when the login is not showroom staff, or
+   * when the vendor has turned the system off (then it signs out again).
+   */
   const loadUserProfile = useCallback(async (userId: string, email: string, authUser: SupabaseAuthUser | null = null): Promise<boolean> => {
+    // Every way in (sign-in, reopening the app, token refresh) comes through here, and the switch
+    // is read before the user is set, so a blocked login never gets into the app even briefly.
+    const control = await checkAppSwitch(5000);
+    if (!control.enabled) {
+      blockSession(control.message);
+      return false;
+    }
+    setAppBlockedMessage(null);
+
     let isStaff = true;
     try {
       // Falls back to the role saved at the last successful sign-in, so an admin who is offline
@@ -311,7 +360,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           fullName: resolveDisplayNameFromAuthUser(authUser, email),
           role: lastKnownRoleForThisUser ?? 'salesperson',
         });
-        return;
+        return true;
       }
 
       let resolvedRoleRow: UserRoleRow | null = (roleByUserId as UserRoleRow | null) || null;
@@ -345,7 +394,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             fullName: resolveDisplayNameFromAuthUser(authUser, email),
             role: lastKnownRoleForThisUser ?? 'salesperson',
           });
-          return;
+          return true;
         }
 
         resolvedRoleRow = (roleByEmail as UserRoleRow | null) || null;
@@ -395,7 +444,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsLoading(false);
     }
     return isStaff;
-  }, [fetchAllUsers, applyUser]);
+  }, [fetchAllUsers, applyUser, blockSession]);
+
+  // ----------------------------------------------------------
+  // Vendor ON / OFF switch: read again while the app is open, so people already signed in are
+  // signed out about a minute after the vendor turns the system off, and the sign-in screen's
+  // notice goes away once it is turned on again. Any reading (also the one cloud sync makes)
+  // is acted on here.
+  // ----------------------------------------------------------
+  useEffect(() => {
+    if (!SWITCH_ENABLED) return;
+    const stop = onAppSwitch((state) => {
+      if (state.enabled) setAppBlockedMessage(null);
+      else if (currentUserRef.current) blockSession(state.message);
+      else setAppBlockedMessage(state.message);
+    });
+    // Focus and visibility come in bursts (every switch between windows): they share recent readings.
+    const onFocus = () => void checkAppSwitch(15000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') onFocus();
+    };
+    const interval = window.setInterval(() => void checkAppSwitch(), 60000);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stop();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [blockSession]);
 
   useEffect(() => {
     if (IS_LOCAL_MODE) {
@@ -472,7 +550,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     void checkSession();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    // Never wait for a Supabase call inside this callback. The client runs it while it holds its
+    // sign-in lock (on start-up and at every token refresh), and every query asks for that same
+    // lock first: awaiting one here stalled sign-in until the query timed out (8-28 s), and another
+    // tab of the app then broke the lock, so whatever was running failed with "Lock ... was
+    // released because another request stole it" (and the cloud check read as "Setup needed").
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'INITIAL_SESSION') return;
 
       if (session?.user) {
@@ -486,7 +569,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setIsLoading(true);
         }
 
-        await loadUserProfile(session.user.id, session.user.email!, session.user);
+        const authUser = session.user;
+        // Runs once the callback has returned and the lock is free.
+        window.setTimeout(() => void loadUserProfile(authUser.id, authUser.email!, authUser), 0);
       } else {
         clearCachedProfile();
         setUser(null);
@@ -528,7 +613,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
       if (error) {
-        toast.error(error.message);
+        toast.error(safeErrorText(error.message));
         return false;
       }
 
@@ -669,13 +754,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       const { error: checkError } = await checker.auth.signInWithPassword({ email: oldEmail, password: currentPassword || '' });
       if (checkError) {
-        toast.error(/invalid/i.test(checkError.message) ? 'Current password is incorrect' : checkError.message);
+        toast.error(/invalid/i.test(checkError.message) ? 'Current password is incorrect' : safeErrorText(checkError.message));
         return false;
       }
       void checker.auth.signOut({ scope: 'local' });
       const { error } = await supabase.auth.updateUser({ password: newCredentials.password });
       if (error) {
-        toast.error(error.message);
+        toast.error(safeErrorText(error.message));
         return false;
       }
     }
@@ -924,9 +1009,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUserPassword: (...a) => fnsRef.current.setUserPassword(...a),
       setUserBranch: (...a) => fnsRef.current.setUserBranch(...a),
       resetPassword: (...a) => fnsRef.current.resetPassword(...a),
+      appBlockedMessage,
+      refreshAppStatus,
     }),
     // dbUsers: screens that list staff (getUsers) re-draw when the list changes; it also decides needsSetup.
-    [user, isLoading, role, dbUsers]
+    [user, isLoading, role, dbUsers, appBlockedMessage]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

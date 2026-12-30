@@ -1,6 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import { TABLE_BY_NAME, toColumn, MIN_SCHEMA_VERSION, PUSH_FUNCTION_VERSION } from './schema';
 import { localDb, type OutboxItem } from './localDb';
+import { checkAppSwitch } from '@/lib/appControl';
+import { isAuthLockError, safeErrorText } from '@/lib/safeError';
 
 /** The cloud database is used only when the Supabase URL is set in .env. */
 export const CLOUD_ENABLED = !!import.meta.env.VITE_SUPABASE_URL && !!import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -32,21 +34,44 @@ export function fromDbRow(table: string, dbRow: Row): Row {
   return out;
 }
 
-export function errorText(error: unknown): string {
+function rawErrorText(error: unknown): string {
   if (!error) return 'Unknown error';
   if (typeof error === 'string') return error;
   const e = error as { message?: string; details?: string; hint?: string; code?: string };
   return [e.message, e.details, e.hint].filter(Boolean).join(' ') || JSON.stringify(error);
 }
 
+/** The error as text that is safe to show (never names the cloud project). */
+export function errorText(error: unknown): string {
+  return safeErrorText(rawErrorText(error));
+}
+
 /** Network trouble (worth retrying) rather than the server refusing the change. */
 export function isTransientError(error: unknown): boolean {
-  const text = errorText(error).toLowerCase();
+  const raw = rawErrorText(error);
+  const text = raw.toLowerCase();
   const code = (error as { code?: string })?.code || '';
   return (
     /failed to fetch|network|timed out|timeout|abort|load failed|econn|socket|503|502|504|gateway/.test(text) ||
-    code === 'PGRST301' // JWT expired: the session refreshes and the retry succeeds
+    code === 'PGRST301' || // JWT expired: the session refreshes and the retry succeeds
+    // The sign-in lock was busy (another tab of the app): the request was never sent. Without
+    // this, a busy lock made the app say "Setup needed" or mark changes as refused.
+    isAuthLockError(raw)
   );
+}
+
+/**
+ * Why the upload has to stop and keep the queue as it is, or null when the change was truly
+ * refused: no internet, or the vendor has turned the system off (the database then refuses every
+ * row; they go up as they are once it is on again, instead of being marked failed).
+ */
+async function waitReason(error: unknown): Promise<string | null> {
+  if (isTransientError(error)) return errorText(error);
+  if (/row-level security|permission denied/i.test(errorText(error))) {
+    const control = await checkAppSwitch();
+    if (!control.enabled) return control.message;
+  }
+  return null;
 }
 
 export type ServerState = 'ready' | 'needs-setup' | 'unreachable';
@@ -116,7 +141,7 @@ export function refusalText(message: string): string {
   if (/row-level security|permission denied/i.test(message)) {
     return 'Your login is not allowed to make this change in the cloud (for example store settings are Admin only). Ask the Admin.';
   }
-  return message;
+  return safeErrorText(message);
 }
 
 async function markFailed(items: OutboxItem[], rawMessage: string) {
@@ -186,9 +211,10 @@ async function sendWhole(items: OutboxItem[], result: PushResult): Promise<boole
     result.pushed += rowCount(items);
     return false;
   }
-  if (isTransientError(error)) {
+  const wait = await waitReason(error);
+  if (wait) {
     result.offline = true;
-    result.lastError = errorText(error);
+    result.lastError = wait;
     return true;
   }
   // Something was refused: send each document on its own, so only the refused one is held back.
@@ -205,12 +231,13 @@ async function sendWhole(items: OutboxItem[], result: PushResult): Promise<boole
       continue;
     }
     const single = await pushWhole(doc);
+    const singleWait = single.error ? await waitReason(single.error) : null;
     if (!single.error) {
       await localDb.outbox.bulkDelete(doc.map((i) => i.seq!));
       result.pushed += rowCount(doc);
-    } else if (isTransientError(single.error)) {
+    } else if (singleWait) {
       result.offline = true;
-      result.lastError = errorText(single.error);
+      result.lastError = singleWait;
       return true;
     } else {
       const message = errorText(single.error);
@@ -234,21 +261,23 @@ async function sendByTable(items: OutboxItem[], result: PushResult): Promise<boo
       result.pushed += groups.length;
       continue;
     }
-    if (isTransientError(error)) {
+    const wait = await waitReason(error);
+    if (wait) {
       result.offline = true;
-      result.lastError = errorText(error);
+      result.lastError = wait;
       return true;
     }
     // The batch was refused: send rows one at a time so only the bad one is held back.
     for (const g of groups) {
       const row = g[g.length - 1].row;
       const single = await upsertRows(table, [row]);
+      const singleWait = single.error ? await waitReason(single.error) : null;
       if (!single.error) {
         await localDb.outbox.bulkDelete(g.map((i) => i.seq!));
         result.pushed += 1;
-      } else if (isTransientError(single.error)) {
+      } else if (singleWait) {
         result.offline = true;
-        result.lastError = errorText(single.error);
+        result.lastError = singleWait;
         return true;
       } else {
         const message = errorText(single.error);

@@ -11,6 +11,7 @@ import { ThemeProvider } from '@/contexts/ThemeContext';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageErrorBoundary } from '@/components/layout/PageErrorBoundary';
 import { WarningConfirmProvider } from '@/components/showroom/WarningConfirmProvider';
+import { VendorControlHotkey } from '@/components/vendor/VendorControlHotkey';
 import type { Permissions } from '@/lib/showroom/permissions';
 import Login from './pages/Login';
 import NotFound from './pages/NotFound';
@@ -170,6 +171,7 @@ const App = () => (
                 <AppRoutes />
               </WarningConfirmProvider>
             </ShowroomProvider>
+            <VendorControlHotkey />
           </AuthProvider>
         </HashRouter>
       </TooltipProvider>
