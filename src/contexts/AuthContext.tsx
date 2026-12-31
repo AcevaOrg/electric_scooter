@@ -5,7 +5,7 @@ import { createClient, type User as SupabaseAuthUser } from '@supabase/supabase-
 import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
 import { AuthContext } from './AuthContextValue';
-import { rememberUnlock, setLockedFor } from '@/lib/screenLock';
+import { rememberUnlock, setLockedFor, unlockMatches } from '@/lib/screenLock';
 import { checkAppSwitch, onAppSwitch, SWITCH_ENABLED } from '@/lib/appControl';
 import { safeErrorText } from '@/lib/safeError';
 import {
@@ -127,9 +127,55 @@ function localAccountsAsUsers(): ManagedUser[] {
 }
 
 // ============================================================
+// A sign-in lasts one run of the app
+// Every start of the app opens on the sign-in screen, whoever used it last. Who signed in is
+// noted in sessionStorage: the window keeps it through a reload (Ctrl+R, the reload after a page
+// error) but it is empty again once the app is closed or the PC restarts.
+// ============================================================
+const RUN_KEY = 'showroom_signed_in_run';
+
+function signedInThisRun(): string | null {
+  try {
+    return sessionStorage.getItem(RUN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function markSignedInThisRun(userId: string | null) {
+  try {
+    if (userId) sessionStorage.setItem(RUN_KEY, userId);
+    else sessionStorage.removeItem(RUN_KEY);
+  } catch { /* blocked: a reload asks to sign in again */ }
+}
+
+function saveLocalSession(user: User) {
+  try {
+    sessionStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(user));
+  } catch { /* blocked: a reload asks to sign in again */ }
+}
+
+function readLocalSession(): User | null {
+  try {
+    const raw = sessionStorage.getItem(LOCAL_SESSION_KEY);
+    return raw ? (JSON.parse(raw) as User) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearLocalSession() {
+  try {
+    sessionStorage.removeItem(LOCAL_SESSION_KEY);
+    // Older builds kept it in localStorage, so the app reopened signed in after a restart.
+    localStorage.removeItem(LOCAL_SESSION_KEY);
+  } catch { /* ignore */ }
+}
+
+// ============================================================
 // Saved profile
-// The signed-in user is remembered on this PC until they sign out, so the app can
-// reopen (even without internet) without asking the server who they are.
+// The last person who signed in (and did not sign out) is remembered on this PC, so they can sign
+// in again with their password when there is no internet. It never opens the app by itself.
 // ============================================================
 const CACHED_PROFILE_KEY = 'showroom_cached_profile_v1';
 
@@ -159,6 +205,18 @@ function clearCachedProfile() {
 function cachedRoleFor(userId: string): UserRole | null {
   const cached = readCachedProfile();
   return cached && cached.id === userId ? cached.role : null;
+}
+
+/** The user whose Supabase session is saved on this PC, read straight from storage (works offline). */
+function storedSessionUserId(): string | null {
+  try {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('sb-') && k.endsWith('-auth-token'));
+    if (!key) return null;
+    const saved = JSON.parse(localStorage.getItem(key) || 'null');
+    return typeof saved?.user?.id === 'string' ? saved.user.id : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Removes the Supabase session from this PC (signOut cannot do it while offline). */
@@ -297,6 +355,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAppBlockedMessage(message);
     toast.error(message, { id: 'app-blocked', duration: 10000 });
     setLockedFor(null);
+    markSignedInThisRun(null);
     clearCachedProfile();
     currentUserRef.current = null;
     setUser(null);
@@ -418,6 +477,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         console.warn('No role row found in user_roles for this login.');
         isStaff = false;
         toast.error(`${email} has no role in this showroom. Ask the Admin to add you in Settings > Users.`, { duration: 8000 });
+        markSignedInThisRun(null);
         clearCachedProfile();
         clearStoredSupabaseSession();
         setUser(null);
@@ -480,32 +540,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const accounts = readLocalAccounts();
       setDbUsers(accounts.map(toManagedUser));
 
-      // Reopen as the person who was signed in, as long as their account still exists
-      // (and with its current name, role and branch).
-      const savedSession = localStorage.getItem(LOCAL_SESSION_KEY);
-      if (savedSession) {
-        try {
-          const saved = JSON.parse(savedSession) as User;
-          const account = findAccount(accounts, saved.email || '');
-          if (account) setUser(localUserFrom(account));
-          else localStorage.removeItem(LOCAL_SESSION_KEY);
-        } catch {
-          localStorage.removeItem(LOCAL_SESSION_KEY);
-        }
-      }
+      // A start of the app opens on the sign-in screen. A reload during this run goes back in as
+      // the person who signed in, as long as their account still exists (with its current name,
+      // role and branch).
+      try {
+        localStorage.removeItem(LOCAL_SESSION_KEY); // left by an older build
+      } catch { /* ignore */ }
+      const saved = readLocalSession();
+      const account = saved ? findAccount(accounts, saved.email || '') : undefined;
+      if (account) setUser(localUserFrom(account));
+      else if (saved) clearLocalSession();
 
       setIsLoading(false);
       return;
     }
 
-    // Open straight from the saved profile (works offline); the checks below confirm it.
+    // A start of the app opens on the sign-in screen: a session saved from an earlier run stays on
+    // this PC (so its owner can sign in again without internet, see login) but lets nobody in by
+    // itself. Only a reload during this run goes straight back in, from the saved profile (works
+    // offline); the checks below confirm it.
     const cached = readCachedProfile();
-    if (cached) {
-      setUser(cached);
-      setIsLoading(false);
-    }
+    const resuming = !!cached && cached.id === signedInThisRun();
+    if (!resuming) markSignedInThisRun(null);
+    if (cached && resuming) setUser(cached);
+    setIsLoading(false);
 
     const endSession = () => {
+      markSignedInThisRun(null);
       clearCachedProfile();
       clearStoredSupabaseSession();
       setUser(null);
@@ -513,7 +574,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     const checkSession = async () => {
-      if (!cached) setIsLoading(true);
       try {
         const { data: { session }, error } = await withTimeout(
           supabase.auth.getSession(),
@@ -533,7 +593,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        if (session?.user) {
+        if (session?.user && session.user.id !== cached?.id) {
+          // The saved session belongs to someone else now (signed in from another window).
+          markSignedInThisRun(null);
+          setUser(null);
+          setIsLoading(false);
+        } else if (session?.user) {
           await loadUserProfile(session.user.id, session.user.email!, session.user);
         } else if (cached && !navigator.onLine) {
           setIsLoading(false);
@@ -548,7 +613,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    void checkSession();
+    if (resuming) void checkSession();
 
     // Never wait for a Supabase call inside this callback. The client runs it while it holds its
     // sign-in lock (on start-up and at every token refresh), and every query asks for that same
@@ -559,6 +624,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === 'INITIAL_SESSION') return;
 
       if (session?.user) {
+        // A session saved from an earlier run (the client refreshes it at start-up) signs nobody
+        // in: only signing in on this run does, and login() loads that profile itself.
+        const runUser = signedInThisRun();
+        if (!runUser) return;
+        if (runUser !== session.user.id) {
+          // Someone else signed in from another window of the app: this one goes back to sign-in.
+          markSignedInThisRun(null);
+          setUser(null);
+          setIsLoading(false);
+          return;
+        }
+
         const existingUser = currentUserRef.current;
 
         // Only trigger global loading if we don't have a user yet, or if the user changed.
@@ -573,6 +650,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Runs once the callback has returned and the lock is free.
         window.setTimeout(() => void loadUserProfile(authUser.id, authUser.email!, authUser), 0);
       } else {
+        markSignedInThisRun(null);
         clearCachedProfile();
         setUser(null);
         setIsLoading(false);
@@ -600,26 +678,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         saveLocalAccounts(accounts.map((a) => (a === account ? upgraded : a)));
       }
       const localUser = localUserFrom(account);
+      // The password was just typed: a screen lock left over from an earlier run goes.
+      setLockedFor(null);
       setUser(localUser);
-      localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(localUser));
+      saveLocalSession(localUser);
       return true;
     }
 
     // SUPABASE MODE
     setIsLoading(true);
     try {
-      // Sign-in is the one step that needs internet. (Auto refresh is stopped after an offline sign-out.)
+      // Signing in needs internet, except for the case in resumeOffline. (Auto refresh is stopped after an offline sign-out.)
       void supabase.auth.startAutoRefresh();
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
       if (error) {
+        if (isNetworkLikeError(error)) return await resumeOffline(email, password);
         toast.error(safeErrorText(error.message));
         return false;
       }
 
       if (data?.user) {
+        // Marked before the profile loads, so the token refreshes that follow are accepted.
+        markSignedInThisRun(data.user.id);
+        setLockedFor(null);
         const isStaff = await loadUserProfile(data.user.id, data.user.email || email, data.user);
-        if (!isStaff) return false;
+        if (!isStaff) {
+          markSignedInThisRun(null);
+          return false;
+        }
         // Lets the screen lock check this password later without internet (a hash, see screenLock.ts).
         void rememberUnlock(data.user.id, password).catch(() => undefined);
       } else {
@@ -638,20 +725,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         message.includes('err_name_not_resolved') ||
         message.includes('name_not_resolved');
 
-      if (isNetworkError) {
-        // Signing in is the one step that needs internet; say which problem it is.
-        toast.error(
-          typeof navigator !== 'undefined' && !navigator.onLine
-            ? 'No internet connection. You need to be online to sign in.'
-            : 'Cannot reach the server. Check the internet connection and that the Supabase project is running.'
-        );
-      } else {
-        toast.error('Login failed. Please try again.');
-      }
+      if (isNetworkError) return await resumeOffline(email, password);
+      toast.error('Login failed. Please try again.');
       return false;
     } finally {
       setIsLoading(false);
     }
+  };
+
+  /**
+   * Sign-in without internet. Only the person whose session is still saved on this PC (the last one
+   * who signed in and did not sign out) can come back in: their password is checked against the
+   * hash kept from their last online sign-in, and their changes upload once the internet is back.
+   * Anyone else has to wait for the internet.
+   */
+  const resumeOffline = async (email: string, password: string): Promise<boolean> => {
+    const cached = readCachedProfile();
+    if (cached && sameEmail(cached.email, email) && storedSessionUserId() === cached.id) {
+      const matches = await unlockMatches(false, cached.id, cached.email, password);
+      if (matches) {
+        markSignedInThisRun(cached.id);
+        setLockedFor(null);
+        applyUser(cached);
+        // Once the internet is back the client refreshes the session, which re-reads the role
+        // and the vendor's switch (onAuthStateChange -> loadUserProfile).
+        void supabase.auth.startAutoRefresh();
+        return true;
+      }
+      if (matches === false) return false; // wrong password: the sign-in screen says so
+    }
+    // Say which problem it is.
+    toast.error(
+      typeof navigator !== 'undefined' && !navigator.onLine
+        ? 'No internet connection. You need to be online to sign in.'
+        : 'Cannot reach the server. Check the internet connection and that the Supabase project is running.'
+    );
+    return false;
   };
 
   // ----------------------------------------------------------
@@ -661,12 +770,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Clear any on-screen messages (e.g. a sync in progress) so none are left over on the login screen.
     toast.dismiss();
     setLockedFor(null);
+    markSignedInThisRun(null);
     // Forget the saved profile first so the app can never reopen as this user after sign-out.
     clearCachedProfile();
     setUser(null);
 
     if (IS_LOCAL_MODE) {
-      localStorage.removeItem(LOCAL_SESSION_KEY);
+      clearLocalSession();
       return;
     }
 
@@ -737,7 +847,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (user && sameEmail(user.email, oldEmail)) {
         const signedIn = localUserFrom(next);
         setUser(signedIn);
-        localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(signedIn));
+        saveLocalSession(signedIn);
       }
       return true;
     }
@@ -903,7 +1013,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (user && sameEmail(user.email, email)) {
         const next = { ...user, branchId };
         setUser(next);
-        localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(next));
+        saveLocalSession(next);
       }
       return true;
     }

@@ -51,7 +51,9 @@ export const supabase = createClient(
   supabaseAnonKey || 'placeholder',
   {
     auth: {
-      // localStorage keeps the user signed in across app restarts until they sign out.
+      // The session stays in localStorage between runs, but every start of the app still opens on
+      // the sign-in screen (AuthContext). It lets the last person sign in again without internet
+      // and their waiting changes upload once they do.
       storage: typeof window !== 'undefined' ? window.localStorage : undefined,
       autoRefreshToken: true,
       persistSession: true,
